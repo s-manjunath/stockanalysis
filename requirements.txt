@@ -1,0 +1,7 @@
+streamlit>=1.35
+pandas
+requests
+python-dotenv
+pytest
+apify-client>=2.0
+yfinance>=0.2.40
