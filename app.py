@@ -1,21 +1,44 @@
-﻿"""Indian Stock Mentions Tracker: Streamlit entry point.
+"""Indian Stock Mentions Tracker: Streamlit entry point and menu.
 
 Run:  streamlit run app.py
 
-Pages:
-  Dashboard   (ui/dashboard.py)  - views stored data; never fetches
-  Fetch data  (ui/fetch_page.py) - runs Apify only when you click "Run fetch"
-  Backtest    (ui/backtest_page.py) - handle track records vs NSE prices (+ historical sync)
-  Records     (ui/records.py)    - browse the SQLite tables (read-only)
+Menu:
+  Ideas    Stock Board        stocks mentioned by approved handles (never fetches)
+  Sources  XSource Analysis   onboard, review and approve handles; performance
+  Data     Data Procurement   runs Apify only when you click a fetch button
+  Tables   Tweets, Handles, Approval History, Fetch Runs, Prices (read-only)
 """
 import streamlit as st
 
-st.set_page_config(page_title="Indian Stock Mentions Tracker", page_icon="📈", layout="wide")
+from stocktracker import storage
 
-page = st.navigation([
-    st.Page("ui/dashboard.py", title="Dashboard", icon="📈", default=True),
-    st.Page("ui/fetch_page.py", title="Fetch data", icon="📥"),
-    st.Page("ui/backtest_page.py", title="Backtest & Track Record", icon="🎯"),
-    st.Page("ui/records.py", title="Records", icon="🗄️"),
-])
-page.run()
+st.set_page_config(page_title="Stock Mentions Tracker", page_icon=":material/monitoring:", layout="wide")
+
+
+@st.cache_resource(ttl=3600)
+def drop_old_raw_files() -> None:
+    """Raw Apify responses are kept for 7 days (also applied after every fetch)."""
+    store = storage.get_storage()
+    store.prune_raw()
+    store.backtest().prune_raw()
+
+
+drop_old_raw_files()
+
+
+def page(path: str, title: str, icon: str, **kw):
+    return st.Page(path, title=title, icon=f":material/{icon}:", **kw)
+
+
+st.navigation({
+    "Ideas": [page("ui/stock_board.py", "Stock Board", "leaderboard", default=True)],
+    "Sources": [page("ui/source_analysis.py", "XSource Analysis", "person_search")],
+    "Data": [page("ui/data_procurement.py", "Data Procurement", "cloud_download")],
+    "Tables": [
+        page("ui/tables/tweets.py", "Tweets", "forum"),
+        page("ui/tables/handles.py", "Handles", "alternate_email"),
+        page("ui/tables/approvals.py", "Approval History", "fact_check"),
+        page("ui/tables/fetch_runs.py", "Fetch Runs", "history"),
+        page("ui/tables/prices.py", "Prices", "currency_rupee"),
+    ],
+}, expanded=True).run()

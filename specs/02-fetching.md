@@ -1,7 +1,7 @@
 # Fetching
 
 ## CLI
-`python fetcher.py status | fetch | backtest | rebuild | snapshot`. `fetch` and `backtest` accept `--days`, `--handles` and `--dry-run`. Without `--dry-run` they spend credits with no confirmation prompt.
+`python -m stocktracker.fetching.fetcher status | fetch | backtest | rebuild`. `fetch` and `backtest` accept `--days`, `--handles` and `--dry-run`. Without `--dry-run` they spend credits with no confirmation prompt.
 
 ## Queries
 `from:<handle> since:<day> until:<day> -filter:retweets` (`until` is exclusive).
@@ -16,7 +16,6 @@
 - Means every tweet from `since` up to `fetched_at` is stored, as one contiguous range.
 - `complete`: the whole queried range is counted.
 - `partial` (item cap hit, or range wider than 35 days): counted only from the oldest returned tweet.
-- `unknown` (no results in a multi-handle run that may be cut short): unchanged.
 
 ## Posts, threads, comments
 - Original post: kept. Author replying to own post: kept as `thread_reply`.
@@ -25,7 +24,7 @@
 - Missing earlier thread parts can be looked up by id (up to 3 rounds).
 
 ## Dashboard fetch
-- Default is one Actor run per handle and date range; `--batched` uses one run.
+- One Actor run per handle and date range.
 - Tweets are de-duplicated by id; the newer copy wins.
 - Saved after every run. A failed run is recorded and the rest continue.
 
@@ -37,9 +36,24 @@
 ## Usage limit
 A run can report success with 0 items when the plan limit is hit. A status message matching the limit pattern raises `PlanLimitError`: the fetch stops, marks nothing further as fetched, and reports skipped handles.
 
+## Busy queue
+A status message saying the search queue is "at capacity" raises `BusyError`, a normal failed run (it also says "0 items billed" but is not a usage limit).
+
+## Daily fetch (`fetching/daily.py`)
+- Started by a button only; no timer yet.
+- Takes approved handles not yet fetched today (IST) and fetches them one at a time, since the previous fetch, with a gap between handles. Each handle is saved and logged as its own run.
+- Busy queue: wait 5 minutes and retry the handle, twice. Usage limit: stop the whole run. Other errors: go on to the next handle.
+- Two fetches into the same tables never overlap (a lock in `run_fetch`).
+
 ## Cost
-Estimate only: USD 0.14 per 1,000 tweets. Minimum 20 items per search term.
+Estimate only: USD 0.14 per 1,000 tweets. Minimum 20 items per run.
 
 ## Offline maintenance
-- `rebuild`: re-classify saved raw files (dashboard scope); credits only with `--fill-threads`.
-- `snapshot`: freeze stored tweets as the demo dataset.
+- `rebuild`: re-classify the saved raw files (Stock Board, last 7 days) and add or update those tweets; others stay. Credits only with `--fill-threads`.
+
+## Stock Board fetch: since the previous fetch
+Used by Data Procurement and `fetcher fetch`. Replaces the window and backfill ranges above for handles fetched before; the history fetch is unchanged.
+- From the previous fetch day (UTC) to today, one run per handle, 30 days at a time for longer gaps. No backfill, no lookback limit.
+- A run cut short is followed by another for the older part, until a returned tweet is at or before the previous fetch time. At most 10 runs per handle per click.
+- The previous-fetch mark moves only when that gap is closed; otherwise tweets are kept and the next fetch covers the gap again.
+- A never-fetched handle gets the last N days.

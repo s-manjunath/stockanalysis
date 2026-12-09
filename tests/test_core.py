@@ -1,4 +1,4 @@
-"""Tests for the three components: view (tracker), fetch (fetcher/apify_fetcher), storage."""
+"""Tests for the three components: the board view, fetching, storage."""
 import inspect
 import json
 import re
@@ -7,11 +7,17 @@ from types import SimpleNamespace
 
 import pytest
 
-import apify_fetcher
-import fetcher
-import storage
-import tracker
-from setup_symbols import FALLBACK_SYMBOLS, build_symbols, clean_alias
+from stocktracker.setup_symbols import FALLBACK_SYMBOLS, build_symbols, clean_alias
+
+from stocktracker import config
+from stocktracker import storage
+from stocktracker.analysis import leaderboard
+from stocktracker.fetching import apify
+from stocktracker.fetching import fetcher
+from stocktracker.handles import parse_handles
+from stocktracker.handles import sync_handles
+from stocktracker.market.symbols import SymbolMatcher
+from stocktracker.market.symbols import extract_symbols
 
 NOW = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
 EXPECTED_HANDLES = [
@@ -27,18 +33,26 @@ def symbols():
 
 @pytest.fixture
 def env(tmp_path, symbols):
-    """A project in tmp_path: handles.md, nse_symbols.json, empty JSON storage."""
+    """A project in tmp_path: handles.md, nse_symbols.json, empty storage.
+
+    write_handles() also approves new handles, so they count on the Stock Board."""
+    db = storage.SqliteStorage(tmp_path / "data" / "tracker.db")
+
     def write_handles(handles):
         (tmp_path / "handles.md").write_text(
             "# Handles\n\n" + "\n".join(f"- https://x.com/{h}" for h in handles), encoding="utf-8")
+        sync_handles(db, tmp_path / "handles.md")
+        for row in db.list_handles(include_inactive=False):
+            if row["status"] == "pending":
+                db.set_status(row["handle"], "approved")
     write_handles(EXPECTED_HANDLES)
     (tmp_path / "nse_symbols.json").write_text(json.dumps(symbols), encoding="utf-8")
-    return SimpleNamespace(path=tmp_path, store=storage.SqliteStorage(tmp_path / "data" / "tracker.db"),
+    return SimpleNamespace(path=tmp_path, store=db,
                            handles=tmp_path / "handles.md", write_handles=write_handles)
 
 
-def view(env, days=7, dataset=None):
-    return tracker.build_summary(days=days, dataset=dataset, handles_path=env.handles,
+def view(env, days=7):
+    return leaderboard.build_summary(days=days, handles_path=env.handles,
                                  symbols_path=env.path / "nse_symbols.json", store=env.store, now=NOW)
 
 
@@ -78,11 +92,11 @@ def test_parse_handles_extracts_original_seven(tmp_path):
     f = tmp_path / "handles.md"
     f.write_text("# X Handles\n\n" + "\n".join(f"- https://x.com/{h}" for h in EXPECTED_HANDLES),
                  encoding="utf-8")
-    assert tracker.parse_handles(f) == EXPECTED_HANDLES
+    assert parse_handles(f) == EXPECTED_HANDLES
 
 
 def test_repo_handles_file_parses_cleanly():
-    handles = tracker.parse_handles(tracker.HANDLES_PATH)
+    handles = parse_handles(config.HANDLES_PATH)
     assert handles, "handles.md should list at least one handle"
     assert len({h.lower() for h in handles}) == len(handles)
     assert all(re.fullmatch(r"[A-Za-z0-9_]{1,15}", h) for h in handles)
@@ -100,7 +114,7 @@ def test_parse_handles_all_formats(tmp_path):
         "- @abhi4research\n",  # duplicate, different case
         encoding="utf-8",
     )
-    assert tracker.parse_handles(f) == [
+    assert parse_handles(f) == [
         "Abhi4Research", "SWINGSTOCKSWALA", "ArindamPramnk", "thebigbulldeals", "vsvicky_",
     ]
 
@@ -114,31 +128,31 @@ def test_clean_alias_strips_limited():
 
 
 def test_extracts_cashtag_hashtag_uppercase_and_alias(symbols):
-    m = tracker.SymbolMatcher(symbols)
+    m = SymbolMatcher(symbols)
     assert m.extract("$infy and #TCS plus HDFCBANK") == {"INFY", "TCS", "HDFCBANK"}
     assert m.extract("Reliance Industries and Bharat Electronics") == {"RELIANCE", "BEL"}
     assert m.extract("M&M and BAJAJ-AUTO") == {"M&M", "BAJAJ-AUTO"}
 
 
 def test_trading_jargon_excluded(symbols):
-    m = tracker.SymbolMatcher(symbols)
+    m = SymbolMatcher(symbols)
     text = "IPO on NSE BSE, SEBI rules. RSI 65, EMA 50, ATH, CMP 100, SL 90, TGT 120. FII DII buying. #IPO $NSE"
     assert m.extract(text) == set()
     assert "BSE" in symbols and "BSE" not in m.extract("$BSE #BSE BSE")
 
 
 def test_unknown_tickers_ignored(symbols):
-    assert tracker.extract_symbols("$FOOBAR and XYZQ are not listed", symbols) == set()
+    assert extract_symbols("$FOOBAR and XYZQ are not listed", symbols) == set()
 
 
 # =============================================================================
 # windowing
 # =============================================================================
 def test_default_window_is_seven_days(sample_posts):
-    assert inspect.signature(tracker.build_summary).parameters["days"].default == 7
-    assert inspect.signature(tracker.filter_posts_by_window).parameters["days"].default == 7
+    assert inspect.signature(leaderboard.build_summary).parameters["days"].default == 7
+    assert inspect.signature(leaderboard.filter_posts_by_window).parameters["days"].default == 7
     assert fetcher.FetchOptions().days == 7
-    ids = {p["id"] for p in tracker.filter_posts_by_window(sample_posts, now=NOW)}
+    ids = {p["id"] for p in leaderboard.filter_posts_by_window(sample_posts, now=NOW)}
     assert ids == {"1", "2", "3", "4", "5", "9"}
 
 
@@ -149,25 +163,24 @@ def test_default_window_is_seven_days(sample_posts):
     (30, {"1", "2", "3", "4", "5", "6", "7", "8", "9"}),
 ])
 def test_custom_windows(sample_posts, days, expected):
-    assert {p["id"] for p in tracker.filter_posts_by_window(sample_posts, days, NOW)} == expected
+    assert {p["id"] for p in leaderboard.filter_posts_by_window(sample_posts, days, NOW)} == expected
 
 
 def test_invalid_days_rejected(sample_posts):
     with pytest.raises(ValueError):
-        tracker.filter_posts_by_window(sample_posts, 0, NOW)
+        leaderboard.filter_posts_by_window(sample_posts, 0, NOW)
 
 
 # =============================================================================
-# view component (tracker.build_summary): reads storage, never fetches
+# view component (leaderboard.build_summary): reads storage, never fetches
 # =============================================================================
-def test_unique_handles_deduplicated_and_written(env, sample_posts):
+def test_unique_handles_deduplicated(env, sample_posts):
     env.store.save_tweets(sample_posts, [], {})
     summary = view(env, 7)
 
-    written = json.loads(env.store.summary_bytes())
+    written = json.loads(json.dumps(summary))  # what Download JSON writes
     assert written == summary
     assert written["lookback_days"] == 7 and "generated_at" in written
-    assert written["dataset"] == "fetched"
     assert written["posts_scanned"] == 5  # untracked handle excluded
 
     board = {r["symbol"]: r for r in written["leaderboard"]}
@@ -206,7 +219,7 @@ def test_handles_md_edits_apply_on_view_refresh(env, sample_posts):
     env.write_handles(EXPECTED_HANDLES + ["ThetaVegaCap"])
     s = view(env, 7)
     assert s["handles_without_data"] == ["ThetaVegaCap"]
-    assert s["tracked_handles_count"] == 8 and s["generated_for"] == []
+    assert s["tracked_handles_count"] == 8
 
 
 def test_view_never_fetches(env, sample_posts, monkeypatch):
@@ -214,47 +227,10 @@ def test_view_never_fetches(env, sample_posts, monkeypatch):
 
     def boom(*a, **k):
         raise AssertionError("the view must not fetch")
-    monkeypatch.setattr(apify_fetcher, "fetch_posts", boom)
-    monkeypatch.setattr(apify_fetcher, "fetch_by_ids", boom)
+    monkeypatch.setattr(apify, "fetch_posts", boom)
+    monkeypatch.setattr(apify, "fetch_by_ids", boom)
     env.store.save_tweets(sample_posts, [], {})
     assert view(env, 7)["unique_stocks"] > 0
-    assert view(env, 7, dataset="demo")["unique_stocks"] > 0
-
-
-def test_default_dataset_is_fetched_only_when_tweets_exist(env, sample_posts):
-    assert view(env)["dataset"] == "demo"
-    env.store.save_tweets(sample_posts, [], {})
-    assert view(env)["dataset"] == "fetched"
-
-
-def test_demo_dataset_without_snapshot_generates_posts(env):
-    s = view(env, 30, dataset="demo")
-    assert s["generated_for"] == EXPECTED_HANDLES
-    assert s["unique_stocks"] > 0 and s["snapshot"] is None
-    assert env.store.load_tweets()["posts"] == []  # demo data is never stored
-
-
-def test_demo_dataset_uses_real_snapshot_time_shifted(env):
-    env.write_handles(["Abhi4Research", "vsvicky_", "ThetaVegaCap"])
-    fetched_at = NOW - timedelta(days=10)
-    env.store.save_snapshot({
-        "fetched_at": fetched_at.isoformat(),
-        "handles": ["Abhi4Research", "vsvicky_"],  # ThetaVegaCap not in snapshot
-        "posts": [
-            {"id": "s1", "handle": "Abhi4Research", "text": "$RELIANCE breakout", "source": "apify",
-             "created_at": (fetched_at - timedelta(days=1)).isoformat(), "url": "u1"},
-            {"id": "s2", "handle": "vsvicky_", "text": "#BEL strong", "source": "apify",
-             "created_at": (fetched_at - timedelta(days=20)).isoformat(), "url": "u2"},
-        ],
-    })
-    s7 = view(env, 7, dataset="demo")
-    assert s7["dataset_label"].endswith("real snapshot") and s7["snapshot"]["posts"] == 2
-    assert s7["generated_for"] == ["ThetaVegaCap"]
-    post_ = {r["symbol"]: r for r in s7["leaderboard"]}["RELIANCE"]["posts"][0]
-    assert post_["source"] == "snapshot"
-    assert post_["created_at"] == (NOW - timedelta(days=1)).isoformat()  # shifted by 10 days
-    assert "vsvicky_" not in {h for r in s7["leaderboard"] for h in r["quoting_handles"]}
-    assert "vsvicky_" in {h for r in view(env, 30, dataset="demo")["leaderboard"] for h in r["quoting_handles"]}
 
 
 # =============================================================================
@@ -266,15 +242,15 @@ def sqlite(tmp_path):
 
 def test_sqlite_round_trip(tmp_path, sample_posts):
     db = sqlite(tmp_path)
-    assert db.load_tweets()["posts"] == [] and db.list_runs() == [] and db.load_snapshot() is None
+    assert db.load_tweets()["posts"] == [] and db.list_runs() == []
     thread = {**sample_posts[1], "kind": "thread_reply", "thread_id": "1", "in_reply_to_id": "1",
               "parent_missing": False, "original_created_at": "2026-11-01T00:00:00+00:00"}
-    posts = [sample_posts[0], thread, {**sample_posts[2], "source": "seed"}]
+    posts = [sample_posts[0], thread]
     v0 = db.tweets_version()
     db.save_tweets(posts, ["c2", "c1", "c1"], {"abhi4research": {"since": "2026-11-28",
                                                               "fetched_at": "2026-12-05T10:00:00+00:00"}})
     data = db.load_tweets()
-    assert [p["id"] for p in data["posts"]] == ["1", "2"]  # newest first, seed dropped
+    assert [p["id"] for p in data["posts"]] == ["1", "2"]  # newest first
     assert data["posts"][1] == thread                         # every field round-trips
     assert data["comment_ids"] == ["c1", "c2"] and data["updated_at"]
     assert data["coverage"] == {"abhi4research": {"since": "2026-11-28",
@@ -286,20 +262,15 @@ def test_sqlite_round_trip(tmp_path, sample_posts):
     db.append_run({"started_at": "a", "options": {"days": 7}, "new_posts": 3})
     db.append_run({"started_at": "b"})
     assert [(r["started_at"], r["run_id"]) for r in db.list_runs()] == [("a", 1), ("b", 2)]
-    db.save_snapshot({"fetched_at": "2026-12-01T00:00:00+00:00", "handles": ["Abhi4Research"],
-                      "posts": sample_posts[:2]})
-    snap = db.load_snapshot()
-    assert snap["handles"] == ["Abhi4Research"] and [p["id"] for p in snap["posts"]] == ["1", "2"]
-    db.write_summary({"x": 1})
-    assert json.loads(db.summary_bytes()) == {"x": 1}
     assert db.save_raw([{"id": "r"}], "_h").startswith("apify_raw_") and db.load_raw() == [{"id": "r"}]
     assert db.counts() == {"handles": 1, "tweets": 1, "comment_ids": 0, "fetch_runs": 2,
-                           "snapshot_posts": 2, "prices": 0,
-                           "bt_tweets": 0, "bt_comment_ids": 0, "bt_fetch_runs": 0}
+                           "prices": 0,
+                           "bt_tweets": 0, "bt_comment_ids": 0, "bt_fetch_runs": 0,
+                           "handle_decisions": 0, "board_stocks": 0}
 
 
 def test_handles_table_mirrors_handles_md(env, sample_posts):
-    tracker.sync_handles(env.store, env.handles)
+    sync_handles(env.store, env.handles)
     ids = {h["handle"]: h["id"] for h in env.store.list_handles()}
     assert list(ids) == EXPECTED_HANDLES and list(ids.values()) == list(range(1, 8))
     env.store.save_tweets(sample_posts[:4], [], {})
@@ -315,14 +286,14 @@ def test_handles_table_mirrors_handles_md(env, sample_posts):
 
     # Back in the file (different case): same id, active again, display name updated.
     env.write_handles(EXPECTED_HANDLES[:5] + ["VSVICKY_"])
-    tracker.sync_handles(env.store, env.handles)
+    sync_handles(env.store, env.handles)
     rows = {h["id"]: h for h in env.store.list_handles()}
     assert rows[ids["vsvicky_"]]["handle"] == "VSVICKY_" and rows[ids["vsvicky_"]]["active"] == 1
     assert len(rows) == 8
 
 
 def test_query_tweets_filters(env, sample_posts):
-    tracker.sync_handles(env.store, env.handles)
+    sync_handles(env.store, env.handles)
     env.store.save_tweets(sample_posts[:8], [], {})
     q = env.store.query_tweets
     assert len(q()) == 8
@@ -337,52 +308,8 @@ def test_query_tweets_filters(env, sample_posts):
     assert len(q(limit=2)) == 2
 
 
-def test_json_store_migrates_into_sqlite_once(tmp_path, sample_posts):
-    legacy = {"posts": sample_posts[:2] + [{**sample_posts[2], "source": "seed"}],
-              "live_coverage": {"abhi4research": {"since": "2026-11-01",
-                                                  "fetched_at": "2026-12-01T00:00:00+00:00"}},
-              "comment_ids": ["c1"], "updated_at": "2026-12-01T00:00:00+00:00"}
-    (tmp_path / "posts.json").write_text(json.dumps(legacy), encoding="utf-8")
-    (tmp_path / "fetch_runs.json").write_text(json.dumps([{"started_at": "s"}]), encoding="utf-8")
-    (tmp_path / "demo_snapshot.json").write_text(json.dumps(
-        {"fetched_at": "2026-12-01T00:00:00+00:00", "posts": sample_posts[:3]}), encoding="utf-8")
-
-    db = storage.get_storage(tmp_path)
-    assert isinstance(db, storage.SqliteStorage) and db.db_path == tmp_path / "tracker.db"
-    data = db.load_tweets()
-    assert [p["id"] for p in data["posts"]] == ["1", "2"]
-    assert data["comment_ids"] == ["c1"] and data["updated_at"] == "2026-12-01T00:00:00+00:00"
-    assert data["coverage"]["abhi4research"]["since"] == "2026-11-01"
-    assert [r["started_at"] for r in db.list_runs()] == ["s"]
-    assert len(db.load_snapshot()["posts"]) == 3
-    assert (tmp_path / "posts.json").exists()  # JSON kept as a backup
-
-    db.save_tweets([], [], {})  # later changes are not overwritten by a second import
-    assert storage.get_storage(tmp_path).load_tweets()["posts"] == []
-
-
-def test_json_storage_still_reads_legacy_file(tmp_path, sample_posts):
-    st_ = storage.JsonStorage(tmp_path)
-    assert st_.load_tweets()["posts"] == [] and st_.list_runs() == [] and st_.load_snapshot() is None
-    # Legacy posts.json: generated demo posts mixed in, old "live_coverage" key.
-    legacy = {"posts": sample_posts[:2] + [{**sample_posts[2], "source": "seed"}],
-              "live_coverage": {"abhi4research": {"since": "2026-11-01"}}, "comment_ids": ["c1"]}
-    (tmp_path / "posts.json").write_text(json.dumps(legacy), encoding="utf-8")
-    data = st_.load_tweets()
-    assert [p["id"] for p in data["posts"]] == ["1", "2"]
-    assert data["coverage"] == {"abhi4research": {"since": "2026-11-01"}}
-    v1 = st_.tweets_version()
-    st_.save_tweets(data["posts"], ["c1", "c2"], data["coverage"])
-    assert st_.load_tweets()["comment_ids"] == ["c1", "c2"] and st_.tweets_version() != v1
-    st_.append_run({"n": 1})
-    st_.append_run({"n": 2})
-    assert [r["n"] for r in st_.list_runs()] == [1, 2]
-    name = st_.save_raw([{"id": "x"}], "_h")
-    assert name.startswith("apify_raw_") and st_.load_raw() == [{"id": "x"}]
-
-
 # =============================================================================
-# Apify adapter (apify_fetcher): queries, normalisation, threads
+# Apify adapter (fetching.apify): queries, normalisation, threads
 # =============================================================================
 class FakeApify:
     """Stands in for ApifyClient: client.actor(id).call(...) and client.dataset(id).iterate_items()."""
@@ -463,14 +390,14 @@ def items_for(handle):
 
 
 def test_apify_queries_for_7_and_30_days():
-    q7 = apify_fetcher.build_queries(["Abhi4Research", "vsvicky_"], 7, NOW)
+    q7 = apify.build_queries(["Abhi4Research", "vsvicky_"], 7, NOW)
     assert [q["query"] for q in q7] == [
         "from:Abhi4Research since:2026-11-28 until:2026-12-06 -filter:retweets",
         "from:vsvicky_ since:2026-11-28 until:2026-12-06 -filter:retweets",
     ]
-    q30 = apify_fetcher.build_queries(["Abhi4Research"], 30, NOW)
+    q30 = apify.build_queries(["Abhi4Research"], 30, NOW)
     assert q30[0]["query"] == "from:Abhi4Research since:2026-11-05 until:2026-12-06 -filter:retweets"
-    assert apify_fetcher.window_dates(7, NOW) == ("2026-11-28", "2026-12-06")
+    assert apify.window_dates(7, NOW) == ("2026-11-28", "2026-12-06")
 
 
 def test_queries_continue_from_each_handles_last_fetch():
@@ -480,7 +407,7 @@ def test_queries_continue_from_each_handles_last_fetch():
         "vsvicky_": {"since": "2026-12-01", "fetched_at": fetched},        # earlier run was capped
         "balugorade": {"since": "2026-11-01", "fetched_at": "2026-11-10T08:00:00+00:00"},  # stale
     }
-    qs = apify_fetcher.build_queries(
+    qs = apify.build_queries(
         ["Abhi4Research", "vsvicky_", "BaluGorade", "NewHandle"], 7, NOW, coverage)
     assert [(q["handle"], q["kind"], q["since"], q["until"]) for q in qs] == [
         ("Abhi4Research", "new", "2026-12-03", "2026-12-06"),      # only since the last fetch
@@ -490,14 +417,14 @@ def test_queries_continue_from_each_handles_last_fetch():
         ("NewHandle", "window", "2026-11-28", "2026-12-06"),       # new handle: past 7 days
     ]
     # Widening the window only adds the older days.
-    wide = apify_fetcher.build_queries(["Abhi4Research"], 30, NOW, coverage)
+    wide = apify.build_queries(["Abhi4Research"], 30, NOW, coverage)
     assert [(q["kind"], q["since"], q["until"]) for q in wide] == [
         ("new", "2026-12-03", "2026-12-06"), ("backfill", "2026-11-05", "2026-11-21")]
-    assert apify_fetcher.describe_query(wide[1]) == "2026-11-05 → 2026-11-20 (older days not fetched yet)"
+    assert apify.describe_query(wide[1]) == "2026-11-05 → 2026-11-20 (older days not fetched yet)"
 
 
 def test_merge_coverage():
-    m = apify_fetcher.merge_coverage
+    m = apify.merge_coverage
     old = {"since": "2026-12-01", "fetched_at": "2026-12-04T12:00:00+00:00"}
     now_iso = NOW.isoformat()
     new_q = {"kind": "new", "since": "2026-12-03", "until": "2026-12-06"}
@@ -510,13 +437,13 @@ def test_merge_coverage():
         "since": "2026-12-05", "fetched_at": now_iso}
     assert m(old, back_q, "complete", None, NOW) == {**old, "since": "2026-11-28"}
     assert m(old, back_q, "partial", "2026-11-30T10:00:00+00:00", NOW)["since"] == "2026-11-30"
-    assert m(old, back_q, "unknown", None, NOW) == old
+    assert m(old, back_q, "partial", None, NOW) == old  # nothing came back
     assert m(None, {"kind": "window", "since": "2026-11-28", "until": "2026-12-06"},
              "complete", None, NOW) == {"since": "2026-11-28", "fetched_at": now_iso}
 
 
 def test_apify_normalize_variants():
-    n = apify_fetcher.normalize_item
+    n = apify.normalize_item
     assert n(APIFY_ITEMS[0]) == {
         "id": "111", "handle": "Abhi4Research", "text": "$RELIANCE breakout above 1450",
         "created_at": "2026-12-04T09:30:41+00:00",
@@ -536,10 +463,11 @@ def test_apify_normalize_variants():
 
 def test_apify_run_model_object_supported():
     fake = FakeApify(APIFY_ITEMS[:1], run_as_object=True)
-    res = apify_fetcher.fetch_posts(["Abhi4Research"], 7, NOW, client=fake)
+    query = apify.build_queries(["Abhi4Research"], 7, NOW)[0]
+    res = apify.fetch_posts(query, 7, NOW, client=fake)
     assert [p["id"] for p in res.posts] == ["111"] and fake.dataset_ids == ["ds1"]
     with pytest.raises(RuntimeError, match="failed"):
-        apify_fetcher.fetch_posts(["Abhi4Research"], 7, NOW, client=FakeApify(status="FAILED"))
+        apify.fetch_posts(query, 7, NOW, client=FakeApify(status="FAILED"))
 
 
 def tw(tid, user, text, hours_ago, reply_to=None, reply_user=None, conv=None, uid=None):
@@ -566,21 +494,21 @@ THREAD_ITEMS = [
 
 
 def test_classify_threads_keeps_threads_drops_comments():
-    kept, comments, fetched = apify_fetcher.resolve_threads(THREAD_ITEMS, ["CAAshishDaluka", "vsvicky_"])
+    kept, comments, fetched = apify.resolve_threads(THREAD_ITEMS, ["CAAshishDaluka", "vsvicky_"])
     assert {p["id"]: p["kind"] for p in kept} == {
         "t1": "post", "t2": "thread_reply", "t3": "thread_reply", "t9": "thread_reply"}
     assert comments == {"c1", "c2"} and fetched == 0
     by_id = {p["id"]: p for p in kept}
     assert {by_id[i]["thread_id"] for i in ("t1", "t2", "t3")} == {"t1"}
     assert by_id["t3"]["parent_missing"] is False and by_id["t9"]["parent_missing"] is True
-    assert apify_fetcher.missing_parent_ids(kept) == ["t8"]
+    assert apify.missing_parent_ids(kept) == ["t8"]
 
 
 def test_known_comment_ids_classify_later_replies():
     later = [tw("c3", "CAAshishDaluka", "one more: $TCS", 1, "c1", "CAAshishDaluka", "x9")]
-    kept, comments, _ = apify_fetcher.resolve_threads(later, ["CAAshishDaluka"], known={"c1": "comment"})
+    kept, comments, _ = apify.resolve_threads(later, ["CAAshishDaluka"], known={"c1": "comment"})
     assert kept == [] and comments == {"c3"}
-    kept, _, _ = apify_fetcher.resolve_threads(later, ["CAAshishDaluka"], known={"c1": "post"})
+    kept, _, _ = apify.resolve_threads(later, ["CAAshishDaluka"], known={"c1": "post"})
     assert kept[0]["kind"] == "thread_reply" and kept[0]["parent_missing"] is False
 
 
@@ -601,7 +529,7 @@ def test_fill_thread_parents_fetches_missing_parts_by_id():
     parents = {"t8": tw("t8", "vsvicky_", "2/3: Bharat Electronics capex", 4.5, "t7", "vsvicky_", "t7"),
                "t7": tw("t7", "vsvicky_", "1/3 thread on $HAL", 5)}
     fake = ById(parents)
-    kept, _, fetched = apify_fetcher.resolve_threads(
+    kept, _, fetched = apify.resolve_threads(
         [THREAD_ITEMS[-1]], ["vsvicky_"], client=fake, fill_parents=True)
     assert [c["run_input"]["tweetIDs"] for c in fake.calls] == [["t8"], ["t7"]]
     assert fetched == 2
@@ -609,7 +537,7 @@ def test_fill_thread_parents_fetches_missing_parts_by_id():
     assert not any(p.get("parent_missing") for p in kept)
 
     gone = ById({})  # deleted parent: asked for once, not every round
-    kept, _, fetched = apify_fetcher.resolve_threads(
+    kept, _, fetched = apify.resolve_threads(
         [tw("z2", "vsvicky_", "contd $BEL", 1, "z1", "vsvicky_", "z1")], ["vsvicky_"],
         client=gone, fill_parents=True)
     assert [c["run_input"]["tweetIDs"] for c in gone.calls] == [["z1"]]
@@ -617,7 +545,7 @@ def test_fill_thread_parents_fetches_missing_parts_by_id():
 
 
 def test_thread_counts_as_one_mention_and_comments_ignored(env):
-    kept, comments, _ = apify_fetcher.resolve_threads(THREAD_ITEMS, ["CAAshishDaluka", "vsvicky_"])
+    kept, comments, _ = apify.resolve_threads(THREAD_ITEMS, ["CAAshishDaluka", "vsvicky_"])
     env.write_handles(["CAAshishDaluka", "vsvicky_"])
     env.store.save_tweets(kept, comments, {})
     summary = view(env, 7)
@@ -650,7 +578,7 @@ def test_fetch_per_handle_stores_normalized_tweets_and_logs_run(env):
     assert first["max_items"] == 50 and first["run_input"]["maxItems"] == 50
     assert first["run_input"]["searchTerms"] == [
         "from:Abhi4Research since:2026-11-28 until:2026-12-06 -filter:retweets"]
-    assert fake.actor_ids[0] == apify_fetcher.DEFAULT_ACTOR_ID
+    assert fake.actor_ids[0] == apify.DEFAULT_ACTOR_ID
 
     data = env.store.load_tweets()
     by_id = {p["id"]: p for p in data["posts"]}
@@ -669,21 +597,6 @@ def test_fetch_per_handle_stores_normalized_tweets_and_logs_run(env):
     assert len(env.store.list_runs()) == 2
 
 
-def test_fetch_batched_and_handle_subset(env):
-    fake = FakeApify(APIFY_ITEMS)
-    fetch(env, fake, days=30, per_handle=False, max_items=140)
-    assert len(fake.calls) == 1 and len(fake.calls[0]["run_input"]["searchTerms"]) == 7
-    assert fake.calls[0]["run_input"]["maxItems"] == 20  # 140 // 7
-    subset = FakeApify(per_handle={"vsvicky_": items_for("vsvicky_")})
-    rep = fetch(env, subset, handles=["VSVICKY_", "nobody"])
-    assert rep["handles"] == ["vsvicky_"]
-    # The batched run may have been cut short, so only vsvicky_'s returned days are
-    # trusted: fetch what's new plus the older days, not the whole window again.
-    assert [g["ranges"] for g in rep["groups"]] == [
-        ["2026-12-04 → 2026-12-05 (new since last fetch)"],
-        ["2026-11-28 → 2026-12-03 (older days not fetched yet)"]]
-
-
 def test_fetch_failure_in_one_group_keeps_others(env):
     fake = FakeApify(per_handle={"Abhi4Research": RuntimeError("Monthly usage hard limit exceeded"),
                                  "vsvicky_": items_for("vsvicky_")})
@@ -696,7 +609,7 @@ def test_fetch_failure_in_one_group_keeps_others(env):
 def test_fetch_then_view(env):
     fetch(env, FakeApify(per_handle={h: items_for(h) for h in EXPECTED_HANDLES}))
     s = view(env, 7)
-    assert s["dataset"] == "fetched" and s["last_fetch_run_at"]
+    assert s["last_fetch_run_at"]
     board = {r["symbol"]: r for r in s["leaderboard"]}
     assert board["BEL"]["quoting_handles"] == ["BaluGorade", "vsvicky_"]
     assert set(s["handles_without_data"]) == {"SWINGSTOCKSWALA", "ArindamPramnk", "thebigbulldeals"}
@@ -706,9 +619,6 @@ def test_plan_estimates_without_fetching(env):
     p = fetcher.plan(fetcher.FetchOptions(max_items=50), handles_path=env.handles, store=env.store, now=NOW)
     assert p["runs"] == 7 and p["max_tweets"] == 350 and p["max_cost_usd"] == 0.049
     assert {r["kind"] for r in p["ranges"]} == {"window"}
-    p = fetcher.plan(fetcher.FetchOptions(per_handle=False, max_items=500), handles_path=env.handles,
-                     store=env.store, now=NOW)
-    assert p["runs"] == 1 and p["max_tweets"] == 500
     # An empty selection (e.g. every handle already fetched) fetches nothing.
     p = fetcher.plan(fetcher.FetchOptions(handles=[]), handles_path=env.handles, store=env.store, now=NOW)
     assert p["handles"] == [] and p["runs"] == 0
@@ -729,8 +639,8 @@ class XSearch(FakeApify):
         for term in run_input["searchTerms"]:
             h, since, until = re.search(r"from:(\S+) since:(\S+) until:(\S+)", term).groups()
             hits = [t for t in self.tweets if t["author"]["userName"].lower() == h.lower()
-                    and since <= apify_fetcher._parse_any_dt(t["createdAt"]).strftime("%Y-%m-%d") < until]
-            hits.sort(key=lambda t: apify_fetcher._parse_any_dt(t["createdAt"]), reverse=True)
+                    and since <= apify._parse_any_dt(t["createdAt"]).strftime("%Y-%m-%d") < until]
+            hits.sort(key=lambda t: apify._parse_any_dt(t["createdAt"]), reverse=True)
             out += hits[:run_input["maxItems"]]
         self._current = out[:max_items]
         return {"id": f"run{len(self.calls)}", "status": "SUCCEEDED", "defaultDatasetId": "ds"}
@@ -792,15 +702,98 @@ def test_capped_handle_is_backfilled_not_refetched(env):
     assert env.store.load_tweets()["coverage"]["thebigbulldeals"]["since"] == "2026-11-28"
     stored = {p["id"] for p in env.store.load_tweets()["posts"]}
     in_window = {t["id"] for t in tweets
-                 if apify_fetcher._parse_any_dt(t["createdAt"]) >= later - timedelta(days=7)}
+                 if apify._parse_any_dt(t["createdAt"]) >= later - timedelta(days=7)}
     assert in_window <= stored
 
 
-def test_rebuild_and_snapshot_are_offline(env):
+def test_rebuild_is_offline_and_keeps_tweets_not_in_the_raw_files(env, sample_posts):
+    env.store.save_tweets(sample_posts[:1], [], {})  # older than the raw files kept
     env.store.save_raw(THREAD_ITEMS)
     rep = fetcher.rebuild(env.store, handles_path=env.handles)
     assert rep == {"kept": 4, "comments": 2, "thread_parents_fetched": 0, "threads_missing_parts": 1}
-    assert set(env.store.load_tweets()["comment_ids"]) == {"c1", "c2"}
-    snap = fetcher.freeze_snapshot(env.store)
-    assert snap == {"posts": 4, "handles": 2}
-    assert env.store.load_snapshot()["handles"] == ["CAAshishDaluka", "vsvicky_"]
+    data = env.store.load_tweets()
+    assert {p["id"] for p in data["posts"]} == {"1", "t1", "t2", "t3", "t9"}
+    assert set(data["comment_ids"]) == {"c1", "c2"}
+
+
+def test_raw_files_are_kept_for_seven_days(env):
+    env.store.save_raw([{"id": "new"}], "_h")
+    old = env.store.raw_dir / "apify_raw_20200101T000000Z_h.json"
+    old.write_text('[{"id": "old"}]', encoding="utf-8")
+    assert env.store.prune_raw() == 1
+    assert env.store.load_raw() == [{"id": "new"}]
+    old.write_text("[]", encoding="utf-8")
+    env.store.save_raw([], "_h")  # saving tidies up too
+    assert not old.exists()
+
+
+# --- since the previous fetch ----------------------------------------------------
+def since_setup(env, tweets, days_ago, since="2026-11-01"):
+    """One handle last fetched `days_ago` days before NOW."""
+    env.write_handles(["Abhi4Research"])
+    mark = {"since": since, "fetched_at": (NOW - timedelta(days=days_ago)).isoformat()}
+    env.store.save_tweets([], [], {"abhi4research": mark})
+    return XSearch(tweets), mark
+
+
+def since_fetch(env, client, **opts):
+    return fetch(env, client, since_last=True, fill_threads=False, **opts)
+
+
+def every(hours, upto_hours):
+    return [tw(f"a{h}", "Abhi4Research", "$BEL", h) for h in range(1, upto_hours, hours)]
+
+
+def mark_of(env):
+    return env.store.load_tweets()["coverage"]["abhi4research"]
+
+
+def test_since_last_starts_at_previous_fetch_with_no_backfill(env):
+    client, _ = since_setup(env, every(12, 240), days_ago=2, since="2026-12-02")
+    since_fetch(env, client, days=7)
+    assert terms(client) == ["from:Abhi4Research since:2026-12-03 until:2026-12-06 -filter:retweets"]
+    assert mark_of(env) == {"since": "2026-12-02", "fetched_at": NOW.isoformat()}
+
+
+def test_since_last_pages_until_nothing_is_missed(env):
+    tweets = every(3, 24 * 6)  # more than one 20-tweet run
+    client, mark = since_setup(env, tweets, days_ago=5)
+    plan = fetcher.plan(fetcher.FetchOptions(since_last=True, max_items=20), handles_path=env.handles,
+                        store=env.store, now=NOW)
+    assert (plan["runs"], plan["max_runs"]) == (1, fetcher.MAX_RUNS_PER_HANDLE)
+    assert plan["ranges"][0]["since"] == "2026-11-30"
+    since_fetch(env, client, max_items=20)
+    stored = {p["id"] for p in env.store.load_tweets()["posts"]}
+    missed = {t["id"] for t in tweets
+              if apify._parse_any_dt(t["createdAt"]) > apify._parse_any_dt(mark["fetched_at"])}
+    assert len(client.calls) > 1 and missed <= stored
+    assert mark_of(env)["fetched_at"] == NOW.isoformat()
+
+
+def test_since_last_covers_a_gap_longer_than_the_window_in_slices(env):
+    client, _ = since_setup(env, every(72, 24 * 50), days_ago=45, since="2026-10-01")
+    since_fetch(env, client, days=7, max_items=50)
+    assert [t.split()[1:3] for t in terms(client)] == [
+        ["since:2026-11-06", "until:2026-12-06"], ["since:2026-10-21", "until:2026-11-06"]]
+    oldest = min(p["created_at"] for p in env.store.load_tweets()["posts"])
+    assert oldest < "2026-10-25"  # not cut at 7 days
+    assert mark_of(env) == {"since": "2026-10-01", "fetched_at": NOW.isoformat()}
+
+
+def test_since_last_keeps_the_old_mark_when_the_gap_is_not_closed(env, monkeypatch):
+    monkeypatch.setattr(fetcher, "MAX_RUNS_PER_HANDLE", 2)
+    client, mark = since_setup(env, every(2, 24 * 6), days_ago=5)
+    rep = since_fetch(env, client, max_items=20)
+    assert len(client.calls) == 2 and env.store.load_tweets()["posts"]
+    assert mark_of(env) == mark
+    assert "next fetch covers it again" in rep["groups"][-1]["warnings"][-1]
+
+    failing = FakeApify(per_handle={"Abhi4Research": RuntimeError("boom")})
+    assert since_fetch(env, failing)["errors"] == 1 and mark_of(env) == mark
+
+
+def test_since_last_gives_a_new_handle_the_window(env):
+    env.write_handles(["Abhi4Research"])
+    client = XSearch(every(12, 240))
+    since_fetch(env, client, days=7)
+    assert terms(client) == ["from:Abhi4Research since:2026-11-28 until:2026-12-06 -filter:retweets"]

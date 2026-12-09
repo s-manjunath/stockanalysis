@@ -2,9 +2,11 @@
 .env
 .env.*
 !.env.example
+.streamlit/secrets.toml
 
 # Stored tweets, database, raw Apify output
-data/
+data/*
+!data/nse_symbols.json
 
 # Python
 __pycache__/
@@ -12,6 +14,15 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+.coverage
+htmlcov/
 
 # Local tool settings
 .claude/settings.local.json
+.claude/worktrees/
+
+# Editors and OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

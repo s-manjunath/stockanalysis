@@ -1,54 +1,51 @@
 """Fetch component: the ONLY code that calls Apify. Runs only when asked.
 
-Used by the "Fetch data" page and from the command line:
+Used by the Data Procurement page and from the command line, as
+`python -m stocktracker.fetching.fetcher <command>`:
 
-    python fetcher.py status                       # what is stored, last runs (no credits)
-    python fetcher.py fetch --days 7 --dry-run     # show what each handle would fetch (no credits)
-    python fetcher.py fetch --days 7               # one Apify run per date range (spends credits)
-    python fetcher.py fetch --days 30 --handles BaluGorade vsvicky_
-    python fetcher.py fetch --batched              # one run for all handles (paid plans)
-    python fetcher.py fetch --no-threads           # don't look up missing thread parts
-    python fetcher.py backtest --days 365 --dry-run  # backtest fetch plan (no credits)
-    python fetcher.py backtest --days 365 --handles A B  # backtest tweets (spends credits)
-    python fetcher.py rebuild [--fill-threads]     # re-classify saved raw files
-    python fetcher.py snapshot                     # freeze stored tweets as the demo dataset
+    status                          what is stored, last runs (no credits)
+    fetch --days 7 --dry-run        what each handle would fetch (no credits)
+    fetch --days 7                  one Apify run per date range (spends credits)
+    fetch --days 30 --handles BaluGorade vsvicky_
+    fetch --no-threads              don't look up missing thread parts
+    backtest --days 365 --dry-run   analysis fetch plan (no credits)
+    backtest --days 365 --handles A B   analysis tweets (spends credits)
+    rebuild [--fill-threads]        re-classify the saved raw files
 
-Each handle is fetched from its last fetch onward (a new handle: the last
-`--days` days); older days of the window that were never stored are
-backfilled in a separate range. A fetch writes the raw Actor output to the archive, merges new tweets
-(posts + thread replies; comments dropped) into storage, de-duplicated by
-tweet id, and appends a record to the fetch-run log. It never aggregates and
-never touches the dashboard.
+Each handle is fetched from today back to its previous fetch, with as many runs
+as that takes (a new handle: the last `--days` days). A fetch writes the raw
+Actor output to the archive, merges new tweets (posts + thread replies; comments
+dropped) into storage, de-duplicated by tweet id, and appends a record to the
+fetch-run log. It never aggregates and never touches the Stock Board.
 """
 from __future__ import annotations
 
 import argparse
 import os
 import sys
+import threading
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Callable
 
-from dotenv import load_dotenv
-
-load_dotenv()
-
-import apify_fetcher  # noqa: E402
-import storage as storage_mod  # noqa: E402
-from tracker import HANDLES_PATH, parse_handles, sync_handles  # noqa: E402
+from stocktracker import storage as storage_mod
+from stocktracker.config import HANDLES_PATH
+from stocktracker.fetching import apify
+from stocktracker.handles import parse_handles, sync_handles
 
 PRICE_PER_1K_FREE_PLAN = 0.14  # USD, as quoted on the default Actor's page; estimate only
+MAX_RUNS_PER_HANDLE = 10       # since-last-fetch: safety stop for one click
 
 
 @dataclass
 class FetchOptions:
     days: int = 7
     handles: list[str] | None = None   # None = every handle in handles.md
-    per_handle: bool = True             # one Actor run per handle (fits the Free plan)
     fill_threads: bool = True           # look up missing earlier thread parts by id
     max_items: int | None = None        # per run; None = APIFY_MAX_ITEMS
     kinds: tuple[str, ...] | None = None  # only these range kinds (window/new/backfill); None = all
     slice_days: int | None = None       # backtest: fetch older days at most this many days at a time
+    since_last: bool = False            # fetched-before handles: only back to the previous fetch
 
 
 def history_days() -> int:
@@ -62,7 +59,7 @@ def history_days() -> int:
 def history_cap() -> int:
     """HISTORY_MAX_TWEETS_PER_HANDLE: credit guard per handle for one historical sync."""
     try:
-        return max(apify_fetcher.MIN_ITEMS_PER_TERM, int(os.getenv("HISTORY_MAX_TWEETS_PER_HANDLE", 300)))
+        return max(apify.MIN_ITEMS_PER_TERM, int(os.getenv("HISTORY_MAX_TWEETS_PER_HANDLE", 300)))
     except ValueError:
         return 300
 
@@ -85,40 +82,94 @@ def _now() -> datetime:
 
 
 def token_configured() -> bool:
-    return bool(apify_fetcher.apify_token())
+    return bool(apify.apify_token())
 
 
 def _queries(options: FetchOptions, handles: list[str], coverage: dict,
              now: datetime | None) -> list[dict]:
-    qs = apify_fetcher.build_queries(handles, options.days, now or _now(), coverage,
+    if options.since_last:
+        now = now or _now()
+        out = []
+        for h in handles:
+            prev = _previous(coverage, h)
+            if prev:
+                _, until = apify.window_dates(0, now)
+                out.append(_since_query(h, _day(prev["fetched_at"]), until))
+            else:
+                out += apify.build_queries([h], options.days, now)
+        return out
+    qs = apify.build_queries(handles, options.days, now or _now(), coverage,
                                      max_span_days=options.slice_days)
     return [q for q in qs if options.kinds is None or q["kind"] in options.kinds]
 
 
-def _groups(options: FetchOptions, queries: list[dict]) -> list[list[dict]]:
-    """Per-handle mode: one Actor run per date range. Batched: everything in one run."""
-    if not queries:
-        return []
-    return [[q] for q in queries] if options.per_handle else [queries]
+def _previous(coverage: dict, handle: str) -> dict | None:
+    """The handle's stored coverage, if it has been fetched before."""
+    cov = coverage.get(handle.lower()) or {}
+    return cov if cov.get("since") and cov.get("fetched_at") else None
+
+
+def _day(iso: str) -> str:
+    return apify._parse_any_dt(iso).astimezone(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _since_query(handle: str, first_day: str, until: str) -> dict:
+    """The newest slice (at most SLICE_DAYS) of [first_day, until). Wider searches
+    can silently return only recent weeks."""
+    since = max(first_day, apify.shift_day(until, -apify.SLICE_DAYS))
+    return apify._query(handle, since, until, "new")
+
+
+def _next_query(q: dict, prev: dict, res) -> tuple[bool, dict | None]:
+    """(gap closed, next query). Closed: everything since the previous fetch is in.
+    Not closed with no next query: the search cannot go further back."""
+    first_day = _day(prev["fetched_at"])
+    if res.complete:
+        if q["since"] <= first_day:
+            return True, None
+        return False, _since_query(q["handle"], first_day, q["since"])
+    if not res.oldest:
+        return False, None
+    if apify._parse_any_dt(res.oldest) <= apify._parse_any_dt(prev["fetched_at"]):
+        return True, None  # reached tweets the previous fetch already had
+    until = apify.shift_day(_day(res.oldest), 1)  # until: is exclusive
+    if until >= q["until"]:
+        return False, None
+    return False, _since_query(q["handle"], first_day, until)
 
 
 def plan(options: FetchOptions, handles_path=HANDLES_PATH, store=None,
          now: datetime | None = None) -> dict:
     """What a fetch would do, without doing it (for the confirmation UI).
 
-    Each handle is fetched from its last fetch onward; a new handle gets the
-    whole lookback window; older days of the window not stored yet are backfilled.
+    With since_last, "runs" is the minimum and "max_runs" allows for handles with
+    more tweets than one run returns; costs are for max_runs.
     """
     store = store or storage_mod.get_storage()
     handles = _select_handles(options, handles_path, store)
-    queries = _queries(options, handles, store.load_tweets()["coverage"], now)
-    runs = len(_groups(options, queries))
-    cap = options.max_items or apify_fetcher.max_items()
-    max_tweets = runs * cap
+    coverage = store.load_tweets()["coverage"]
+    now = now or _now()
+    queries = _queries(options, handles, coverage, now)
+    runs = max_runs = len(queries)  # one Actor run per date range
+    cap = options.max_items or apify.max_items()
+    if options.since_last:
+        runs = max_runs = 0
+        for i, q in enumerate(queries):
+            prev = _previous(coverage, q["handle"])
+            if not prev:
+                runs, max_runs = runs + 1, max_runs + 1
+                continue
+            q = queries[i] = {**q, "since": _day(prev["fetched_at"])}  # show the whole range
+            slices = -(-max(1, apify.span_days(q)) // apify.SLICE_DAYS)
+            runs, max_runs = runs + min(slices, MAX_RUNS_PER_HANDLE), max_runs + MAX_RUNS_PER_HANDLE
+        if apify.plan_item_cap():
+            cap = min(cap, apify.plan_item_cap())
+    max_tweets = max_runs * cap
     return {
         "handles": handles,
-        "ranges": [{**q, "label": apify_fetcher.describe_query(q)} for q in queries],
+        "ranges": [{**q, "label": apify.describe_query(q)} for q in queries],
         "runs": runs,
+        "max_runs": max_runs,
         "cap_per_run": cap,
         "max_tweets": max_tweets,
         "max_cost_usd": round(max_tweets / 1000 * PRICE_PER_1K_FREE_PLAN, 4),
@@ -126,23 +177,36 @@ def plan(options: FetchOptions, handles_path=HANDLES_PATH, store=None,
 
 
 def _select_handles(options: FetchOptions, handles_path=HANDLES_PATH, store=None) -> list[str]:
+    store = store or storage_mod.get_storage()
     all_handles = sync_handles(store, handles_path)  # new handles.md entries get an id
+    if store.scope == "dashboard":  # the Stock Board only follows approved handles
+        all_handles = store.approved_handles(all_handles)
     if options.handles is None:  # None = every handle; [] = none selected
         return all_handles
     wanted = {h.lower().lstrip("@") for h in options.handles}
     return [h for h in all_handles if h.lower() in wanted]
 
 
+# A save replaces the stored tweet set with what the fetch loaded plus what it got,
+# so two fetches into the same tables must not overlap.
+_FETCH_LOCKS = {"dashboard": threading.Lock(), "backtest": threading.Lock()}
+
+
 def run_fetch(options: FetchOptions | None = None, store=None, client=None,
               handles_path=HANDLES_PATH, now: datetime | None = None,
               progress: Callable[[str], None] | None = None, log_run: bool = True) -> dict:
+    store = store or storage_mod.get_storage()
+    with _FETCH_LOCKS[getattr(store, "scope", "dashboard")]:
+        return _run_fetch(options, store, client, handles_path, now, progress, log_run)
+
+
+def _run_fetch(options, store, client, handles_path, now, progress, log_run) -> dict:
     """Run Apify for the selected handles and merge the results into storage.
 
     A failing group is recorded and the remaining groups still run. Returns the
     run report (also appended to the fetch-run log unless log_run is False).
     """
     options = options or FetchOptions()
-    store = store or storage_mod.get_storage()
     say = progress or (lambda msg: None)
     started = now or _now()
     handles = _select_handles(options, handles_path, store)
@@ -150,7 +214,7 @@ def run_fetch(options: FetchOptions | None = None, store=None, client=None,
               "groups": [], "new_posts": 0, "raw_items": 0, "errors": 0}
     if not handles:
         report["errors"] = 1
-        report["error"] = "No matching handles in handles.md"
+        report["error"] = "No matching approved handles in handles.md"
         return report
     if client is None and not token_configured():
         report["errors"] = 1
@@ -162,21 +226,27 @@ def run_fetch(options: FetchOptions | None = None, store=None, client=None,
     comment_ids = set(data["comment_ids"])
     coverage = dict(data["coverage"])
 
-    groups = _groups(options, _queries(options, handles, coverage, now))
-    for i, group in enumerate(groups, start=1):
-        names = list(dict.fromkeys(q["handle"] for q in group))
-        label = ("@" + names[0] + " " + apify_fetcher.describe_query(group[0])
-                 if len(group) == 1 else f"{len(names)} handles, {len(group)} ranges")
-        say(f"Run {i}/{len(groups)}: {label}...")
-        result = GroupResult(handles=names, ranges=[apify_fetcher.describe_query(q) for q in group])
+    clock = now or _now()
+    before = dict(coverage)  # previous fetch marks; since_last moves one only when its gap is closed
+    queue = _queries(options, handles, coverage, clock)  # one Actor run per date range
+    total, i, rounds = len(queue), 0, {}
+    while queue:
+        query, i = queue.pop(0), i + 1
+        name = query["handle"]
+        prev = _previous(before, name) if options.since_last else None
+        days = options.days
+        if prev:  # fetch_posts drops tweets older than `days`
+            days = max(days, (clock - apify._parse_any_dt(prev["fetched_at"])).days + 2)
+        label = f"@{name} {apify.describe_query(query)}"
+        say(f"Run {i}/{total}: {label}...")
+        result = GroupResult(handles=[name], ranges=[apify.describe_query(query)])
         known = {pid: p.get("kind", "post") for pid, p in posts.items()}
         known.update({cid: "comment" for cid in comment_ids})
         raw: list[dict] = []
         try:
-            res = apify_fetcher.fetch_posts(
-                names, options.days, now or _now(), coverage, client=client, raw_sink=raw,
-                known=known, fill_parents=options.fill_threads, cap=options.max_items,
-                queries=group)
+            res = apify.fetch_posts(
+                query, days, now or _now(), coverage, client=client, raw_sink=raw,
+                known=known, fill_parents=options.fill_threads, cap=options.max_items)
         except Exception as exc:
             result.error = f"{type(exc).__name__}: {exc}"
             report["errors"] += 1
@@ -186,14 +256,32 @@ def run_fetch(options: FetchOptions | None = None, store=None, client=None,
             for p in res.posts:
                 posts[p["id"]] = p  # newer copy wins (e.g. thread flags resolved)
             comment_ids |= res.comment_ids
-            coverage.update(res.coverage)
+            if not prev:
+                coverage.update(res.coverage)
             result.run_id, result.raw_items = res.run_id, res.raw_items
             result.kept, result.new_posts = len(res.posts), len(new)
             result.thread_parents_fetched = res.thread_parents_fetched
             result.warnings = res.warnings
             say(f"   {label}: {res.raw_items} items, {len(new)} new tweets")
+            if prev:
+                key = name.lower()
+                rounds[key] = rounds.get(key, 0) + 1
+                closed, more = _next_query(query, prev, res)
+                if closed:
+                    coverage[key] = {"since": prev["since"],
+                                     "fetched_at": clock.replace(microsecond=0).isoformat()}
+                elif more and rounds[key] < MAX_RUNS_PER_HANDLE:
+                    queue.insert(0, more)
+                    total += 1
+                else:
+                    why = (f"stopped after {MAX_RUNS_PER_HANDLE} runs" if more
+                           else "the search returned nothing older")
+                    result.warnings = result.warnings + [
+                        f"@{name}: not fetched all the way back to {_day(prev['fetched_at'])} "
+                        f"({why}). The next fetch covers it again."]
+                    say("   " + result.warnings[-1])
         if raw:
-            store.save_raw(raw, f"_{names[0]}" if len(names) == 1 else "_batch")
+            store.save_raw(raw, f"_{name}")
         # Save after every group so a crash midway keeps what was already paid for.
         store.save_tweets(list(posts.values()), comment_ids, coverage)
         report["groups"].append(asdict(result))
@@ -232,7 +320,7 @@ def backtest_plan(days: int | None = None, handles: list[str] | None = None,
     store = backtest_store(store)
     days, cap = days or history_days(), max_tweets_per_handle or history_cap()
     per_run = _history_per_run(cap, max_items)
-    opts = FetchOptions(days=days, handles=handles, slice_days=apify_fetcher.SLICE_DAYS)
+    opts = FetchOptions(days=days, handles=handles, slice_days=apify.SLICE_DAYS)
     selected = _select_handles(opts, handles_path, store)
     coverage = store.load_tweets()["coverage"]
     now = now or _now()
@@ -243,7 +331,7 @@ def backtest_plan(days: int | None = None, handles: list[str] | None = None,
         runs = _max_rounds(qs, missing_days, cap, per_run)
         tweets = min(cap, runs * per_run)
         total_runs, total_tweets = total_runs + runs, total_tweets + tweets
-        rows.append({"handle": h, "ranges": [apify_fetcher.describe_query(q) for q in qs],
+        rows.append({"handle": h, "ranges": [apify.describe_query(q) for q in qs],
                      "needs_history": missing_days > 0, "missing_days": missing_days,
                      "max_runs": runs, "max_tweets": tweets})
     return {"days": days, "cap_per_handle": cap, "per_run": per_run, "handles": rows,
@@ -253,7 +341,7 @@ def backtest_plan(days: int | None = None, handles: list[str] | None = None,
 
 def _missing_days(cov: dict | None, days: int, now: datetime) -> int:
     """Days of the backtest window older than what is stored for a handle."""
-    window_since, _ = apify_fetcher.window_dates(days, now)
+    window_since, _ = apify.window_dates(days, now)
     stored_since = (cov or {}).get("since") if (cov or {}).get("fetched_at") else None
     if not stored_since:
         return days + 1
@@ -270,16 +358,16 @@ def _max_rounds(qs: list[dict], missing_days: int, cap: int, per_run: int) -> in
     new = sum(q["kind"] == "new" for q in qs)
     if not missing_days:
         return new
-    slices = -(-missing_days // apify_fetcher.SLICE_DAYS)
+    slices = -(-missing_days // apify.SLICE_DAYS)
     return new + slices + -(-cap // per_run)
 
 
 def _history_per_run(cap: int, max_items: int | None) -> int:
-    per_run = max_items or apify_fetcher.max_items()
-    plan_cap = apify_fetcher.plan_item_cap()
+    per_run = max_items or apify.max_items()
+    plan_cap = apify.plan_item_cap()
     if plan_cap:
         per_run = min(per_run, plan_cap)  # asking for more is wasted on a capped plan
-    return max(apify_fetcher.MIN_ITEMS_PER_TERM, min(per_run, cap))
+    return max(apify.MIN_ITEMS_PER_TERM, min(per_run, cap))
 
 
 def run_backtest_fetch(days: int | None = None, handles: list[str] | None = None,
@@ -317,8 +405,8 @@ def run_backtest_fetch(days: int | None = None, handles: list[str] | None = None
     for n, h in enumerate(selected, start=1):
         spent, rounds, new = 0, 0, 0
         say(f"@{h} ({n}/{len(selected)}): filling the last {days} days, up to {cap} tweets, "
-            f"{apify_fetcher.SLICE_DAYS} days at a time")
-        first = FetchOptions(days=days, handles=[h], slice_days=apify_fetcher.SLICE_DAYS)
+            f"{apify.SLICE_DAYS} days at a time")
+        first = FetchOptions(days=days, handles=[h], slice_days=apify.SLICE_DAYS)
         coverage = store.load_tweets()["coverage"]
         max_rounds = _max_rounds(_queries(first, [h], coverage, now),
                                  _missing_days(coverage.get(h.lower()), days, now or _now()),
@@ -326,9 +414,9 @@ def run_backtest_fetch(days: int | None = None, handles: list[str] | None = None
         while spent < cap and rounds < max_rounds:
             before = store.load_tweets()["coverage"].get(h.lower(), {}).get("since")
             opts = FetchOptions(days=days, handles=[h], fill_threads=fill_threads,
-                                max_items=max(apify_fetcher.MIN_ITEMS_PER_TERM, min(per_run, cap - spent)),
+                                max_items=max(apify.MIN_ITEMS_PER_TERM, min(per_run, cap - spent)),
                                 kinds=None if rounds == 0 else ("window", "backfill"),
-                                slice_days=apify_fetcher.SLICE_DAYS)
+                                slice_days=apify.SLICE_DAYS)
             if not _queries(opts, [h], store.load_tweets()["coverage"], now):
                 break  # the whole window is stored
             rep = run_fetch(opts, store=store, client=client, handles_path=handles_path, now=now,
@@ -366,37 +454,34 @@ def run_backtest_fetch(days: int | None = None, handles: list[str] | None = None
 
 
 def rebuild(store=None, handles_path=HANDLES_PATH, fill_threads: bool = False, client=None) -> dict:
-    """Re-classify every saved raw file (no credits unless fill_threads)."""
+    """Re-classify every saved raw file and update the stored tweets (no credits
+    unless fill_threads).
+
+    The raw files only go back a few days, so this adds and updates: tweets that
+    are not in them stay as they are.
+    """
     store = store or storage_mod.get_storage()
-    raw = store.load_raw()
-    if not raw:
-        return {"error": "No raw files to rebuild from"}
-    handles = parse_handles(handles_path)
-    parents: list[dict] = []
-    kept, comments, fetched = apify_fetcher.resolve_threads(
-        raw, handles, client=client, raw_sink=parents, fill_parents=fill_threads)
-    if parents:
-        store.save_raw(parents, "_thread_parents")
-    old = store.load_tweets()
-    store.save_tweets(kept, set(old["comment_ids"]) | comments, old["coverage"])
+    with _FETCH_LOCKS[store.scope]:
+        raw = store.load_raw()
+        if not raw:
+            return {"error": "No raw files to rebuild from"}
+        old = store.load_tweets()
+        posts = {p["id"]: p for p in old["posts"]}
+        comment_ids = set(old["comment_ids"])
+        known = {pid: p.get("kind", "post") for pid, p in posts.items()}
+        known.update({cid: "comment" for cid in comment_ids})
+        parents: list[dict] = []
+        kept, comments, fetched = apify.resolve_threads(
+            raw, parse_handles(handles_path), known, client=client, raw_sink=parents,
+            fill_parents=fill_threads)
+        if parents:
+            store.save_raw(parents, "_thread_parents")
+        posts.update({p["id"]: p for p in kept})
+        for cid in comments:
+            posts.pop(cid, None)
+        store.save_tweets(list(posts.values()), comment_ids | comments, old["coverage"])
     return {"kept": len(kept), "comments": len(comments), "thread_parents_fetched": fetched,
-            "threads_missing_parts": len(apify_fetcher.missing_parent_ids(kept))}
-
-
-def freeze_snapshot(store=None) -> dict:
-    """Copy the stored tweets into the demo snapshot (the Demo dataset)."""
-    store = store or storage_mod.get_storage()
-    data = store.load_tweets()
-    if not data["posts"]:
-        return {"error": "No stored tweets to snapshot"}
-    snapshot = {
-        "fetched_at": data["updated_at"] or _now().isoformat(),
-        "frozen_at": _now().isoformat(),
-        "handles": sorted({p["handle"] for p in data["posts"]}, key=str.lower),
-        "posts": data["posts"],
-    }
-    store.save_snapshot(snapshot)
-    return {"posts": len(data["posts"]), "handles": len(snapshot["handles"])}
+            "threads_missing_parts": len(apify.missing_parent_ids(kept))}
 
 
 def status(store=None, handles_path=HANDLES_PATH) -> dict:
@@ -404,14 +489,14 @@ def status(store=None, handles_path=HANDLES_PATH) -> dict:
     store = store or storage_mod.get_storage()
     handles = sync_handles(store, handles_path)
     data = store.load_tweets()
-    ids = ({r["handle"].lower(): r["id"] for r in store.list_handles()}
-           if hasattr(store, "list_handles") else {})
+    known = {r["handle"].lower(): r for r in store.list_handles()}
     rows = []
     for h in handles:
         mine = [p for p in data["posts"] if p["handle"].lower() == h.lower()]
         cov = data["coverage"].get(h.lower(), {})
         rows.append({
-            "id": ids.get(h.lower()),
+            "id": known.get(h.lower(), {}).get("id"),
+            "status": known.get(h.lower(), {}).get("status"),
             "handle": h,
             "tweets": len(mine),
             "thread_replies": sum(p.get("kind") == "thread_reply" for p in mine),
@@ -421,7 +506,7 @@ def status(store=None, handles_path=HANDLES_PATH) -> dict:
             "stored_since": cov.get("since"),
         })
     runs = store.list_runs()
-    return {"token": token_configured(), "actor": apify_fetcher.actor_id(),
+    return {"token": token_configured(), "actor": apify.actor_id(),
             "stored_tweets": len(data["posts"]), "comments_excluded": len(data["comment_ids"]),
             "updated_at": data["updated_at"], "handles": rows, "last_run": runs[-1] if runs else None,
             "runs": len(runs)}
@@ -434,7 +519,6 @@ def main(argv: list[str]) -> int:
     f = sub.add_parser("fetch")
     f.add_argument("--days", type=int, default=7)
     f.add_argument("--handles", nargs="*")
-    f.add_argument("--batched", action="store_true", help="one run for all handles")
     f.add_argument("--no-threads", action="store_true", help="don't fetch missing thread parts")
     f.add_argument("--max-items", type=int, help="cap per run (default APIFY_MAX_ITEMS)")
     f.add_argument("--dry-run", action="store_true", help="show the date ranges, fetch nothing")
@@ -445,7 +529,6 @@ def main(argv: list[str]) -> int:
     hs.add_argument("--dry-run", action="store_true", help="show the plan, fetch nothing")
     r = sub.add_parser("rebuild")
     r.add_argument("--fill-threads", action="store_true")
-    sub.add_parser("snapshot")
     args = ap.parse_args(argv)
 
     if args.cmd == "status":
@@ -459,12 +542,12 @@ def main(argv: list[str]) -> int:
                   f"last fetched {(row['last_fetched'] or 'never')[:16]}")
         return 0
     if args.cmd == "fetch":
-        opts = FetchOptions(days=args.days, handles=args.handles, per_handle=not args.batched,
+        opts = FetchOptions(days=args.days, handles=args.handles, since_last=True,
                             fill_threads=not args.no_threads, max_items=args.max_items)
         p = plan(opts)
         for r in p["ranges"]:
             print(f"  @{r['handle']:<18} {r['label']}")
-        print(f"{p['runs']} run(s), up to {p['max_tweets']} tweets "
+        print(f"{p['runs']} to {p['max_runs']} run(s), up to {p['max_tweets']} tweets "
               f"(~${p['max_cost_usd']} at Free-plan pricing)")
         if args.dry_run:
             return 0
@@ -487,9 +570,6 @@ def main(argv: list[str]) -> int:
         return 0 if not rep["errors"] else 3
     if args.cmd == "rebuild":
         print(rebuild(fill_threads=args.fill_threads))
-        return 0
-    if args.cmd == "snapshot":
-        print(freeze_snapshot())
         return 0
     return 1
 

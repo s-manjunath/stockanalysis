@@ -28,7 +28,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-try:  # optional dependency: demo mode works without it
+try:  # optional: viewing stored data works without it
     from apify_client import ApifyClient
 except ImportError:  # pragma: no cover
     ApifyClient = None  # type: ignore[assignment]
@@ -162,12 +162,11 @@ def merge_coverage(old: dict | None, q: dict, outcome: str, oldest: str | None,
                    now: datetime) -> dict | None:
     """Coverage for one handle after running query `q`.
 
-    outcome: "complete" (everything in the range was returned), "partial" (the run
-    hit its item cap, so only tweets from `oldest` onward are known complete) or
-    "unknown" (no results in a multi-handle run that may have been cut short).
+    outcome: "complete" (everything in the range was returned) or "partial" (the
+    run hit its item cap, so only tweets from `oldest` onward are known complete).
     Coverage stays one contiguous range; a gap resets it to what is known.
     """
-    if outcome == "unknown" or (outcome == "partial" and not oldest):
+    if outcome == "partial" and not oldest:
         return old
     old = old or {}
     stored_since, fetched_at = old.get("since"), old.get("fetched_at")
@@ -186,13 +185,8 @@ def merge_coverage(old: dict | None, q: dict, outcome: str, oldest: str | None,
     return {"since": since, "fetched_at": now.replace(microsecond=0).isoformat()}
 
 
-def build_run_input(queries: list[dict], cap: int) -> dict:
-    per_term = max(MIN_ITEMS_PER_TERM, cap // max(len(queries), 1))
-    return {
-        "searchTerms": [q["query"] for q in queries],
-        "maxItems": per_term,
-        "queryType": "Latest",
-    }
+def build_run_input(q: dict, cap: int) -> dict:
+    return {"searchTerms": [q["query"]], "maxItems": max(MIN_ITEMS_PER_TERM, cap), "queryType": "Latest"}
 
 
 # ---------------------------------------------------------------------------
@@ -228,7 +222,7 @@ def _first(item: dict, *paths: str):
 
 
 def normalize_item(item: dict) -> dict | None:
-    """Map an Apify tweet item (any common variant) to the posts.json schema.
+    """Map an Apify tweet item (any common variant) to the stored post shape.
 
     Returns None for items that are not usable tweets (mock/placeholder rows,
     pure retweets, missing id/text/author/date). Reply metadata is kept and a
@@ -356,6 +350,8 @@ class FetchResult:
     warnings: list[str] = field(default_factory=list)
     comment_ids: set = field(default_factory=set)
     thread_parents_fetched: int = 0
+    complete: bool = False              # the query returned everything in its range
+    oldest: str | None = None           # oldest tweet the query's search returned
 
 
 def _run_attr(run, camel: str, snake: str):
@@ -384,6 +380,13 @@ class PlanLimitError(RuntimeError):
     """The Apify plan refused the work (e.g. Free plan fair-use limit); retry later."""
 
 
+BUSY_RE = re.compile(r"at capacity", re.IGNORECASE)
+
+
+class BusyError(RuntimeError):
+    """The Actor's search queue is full right now; the same run can work minutes later."""
+
+
 def _run_actor(client, run_input: dict, cap: int):
     run = client.actor(actor_id()).call(run_input=run_input, max_items=cap)
     if run is None:
@@ -391,6 +394,8 @@ def _run_actor(client, run_input: dict, cap: int):
     status = _run_attr(run, "status", "status")
     status = str(getattr(status, "value", status) or "").upper()
     message = str(_run_attr(run, "statusMessage", "status_message") or "")
+    if BUSY_RE.search(message):  # also says "0 items billed", but is not a usage limit
+        raise BusyError(f"Apify is busy: {message}")
     if status and status != "SUCCEEDED":
         raise RuntimeError(f"Apify run {status.lower()}: {message}".strip(": "))
     if LIMIT_RE.search(message):
@@ -455,13 +460,12 @@ def resolve_threads(raw_items: list[dict], handles: list[str], known: dict[str, 
     return kept, comments, fetched
 
 
-def fetch_posts(handles: list[str], days: int, now: datetime | None = None,
+def fetch_posts(query: dict, days: int, now: datetime | None = None,
                 coverage: dict | None = None, client=None,
                 raw_sink: list | None = None, known: dict[str, str] | None = None,
-                fill_parents: bool | None = None, cap: int | None = None,
-                queries: list[dict] | None = None) -> FetchResult:
-    """Run the Actor once for `queries` (default: build_queries for all handles)
-    and return normalised, de-duplicated posts plus updated coverage.
+                fill_parents: bool | None = None, cap: int | None = None) -> FetchResult:
+    """Run the Actor once for one handle's date range (see build_queries) and
+    return normalised, de-duplicated posts plus that handle's updated coverage.
 
     Comments (replies to other people) are removed; thread replies by the author
     are kept and grouped by thread_id. If fill_parents (default: env
@@ -473,36 +477,26 @@ def fetch_posts(handles: list[str], days: int, now: datetime | None = None,
     """
     now = now or datetime.now(timezone.utc)
     coverage = coverage or {}
-    if not handles:
-        return FetchResult(posts=[], coverage={})
+    handle, key = query["handle"], query["handle"].lower()
     client = _make_client(client)
     fill_parents = fill_threads_enabled() if fill_parents is None else fill_parents
 
     cap = max(MIN_ITEMS_PER_TERM, int(cap)) if cap else max_items()
-    queries = queries or build_queries(handles, days, now, coverage)
-    run_input = build_run_input(queries, cap)
-    log.info("Apify run %s: %d search terms, maxItems/term=%d, cap=%d",
-             actor_id(), len(queries), run_input["maxItems"], cap)
+    run_input = build_run_input(query, cap)
+    log.info("Apify run %s: %s, cap=%d", actor_id(), query["query"], cap)
     run, items = _run_actor(client, run_input, cap)
     if raw_sink is not None:
         raw_sink.extend(items)
     raw = len(items)
 
-    tracked = {h.lower(): h for h in handles}
     window_start = now - timedelta(days=days)
-    in_search = _normalize_tracked(items, tracked)
-    # Everything a search term returned (comments included) counts for its coverage.
-    hits = [0] * len(queries)
-    oldest: list[str | None] = [None] * len(queries)
-    for p in in_search:
-        day = p["created_at"][:10]
-        for i, q in enumerate(queries):
-            if q["handle"].lower() == p["handle"].lower() and q["since"] <= day < q["until"]:
-                hits[i] += 1
-                oldest[i] = min(p["created_at"], oldest[i] or p["created_at"])
+    in_search = _normalize_tracked(items, {key: handle})
+    # Everything the search returned (comments included) counts for its coverage.
+    hits = [p["created_at"] for p in in_search if query["since"] <= p["created_at"][:10] < query["until"]]
+    oldest = min(hits, default=None)
 
     parent_sink: list = []
-    kept, comments, parents = resolve_threads(items, handles, known, client=client,
+    kept, comments, parents = resolve_threads(items, [handle], known, client=client,
                                               raw_sink=parent_sink, fill_parents=fill_parents)
     if raw_sink is not None:
         raw_sink.extend(parent_sink)
@@ -512,45 +506,25 @@ def fetch_posts(handles: list[str], days: int, now: datetime | None = None,
              or window_start <= _parse_any_dt(p["created_at"]) <= now + timedelta(minutes=5)]
 
     # Coverage is recorded conservatively: the Apify plan can silently cap a run
-    # (the Free plan stops at 50 items and 5 search terms). A term that hit the cap
-    # is only complete from its oldest returned tweet; in a multi-term run, a term
-    # with no results may simply not have been searched.
-    multi = len(queries) > 1
+    # (the Free plan stops at 50 items). A run that hit the cap is only complete
+    # from its oldest returned tweet.
     plan_cap = plan_item_cap()
     cut_short = bool(plan_cap) and raw >= plan_cap  # the plan stopped the run, not maxItems
-    missing = [q["handle"] for q, n in zip(queries, hits) if n == 0]
+    # A short answer to a months-wide search is not proof that nothing older
+    # exists (X search can stop after the recent weeks): trust only what came back.
+    trusted = span_days(query) <= TRUSTED_SPAN_DAYS
+    complete = len(hits) < run_input["maxItems"] and not cut_short and trusted
     warnings = []
-    new_cov: dict[str, dict | None] = {}
-    order = sorted(range(len(queries)), key=lambda i: queries[i].get("kind") == "backfill")
-    for i in order:  # "new"/"window" first, then backfill extends the result
-        q, n = queries[i], hits[i]
-        key = q["handle"].lower()
-        # A short answer to a months-wide search is not proof that nothing older
-        # exists (X search can stop after the recent weeks): trust only what came back.
-        trusted = span_days(q) <= TRUSTED_SPAN_DAYS
-        if n == 0 and multi:
-            outcome = "unknown"
-        elif n < run_input["maxItems"] and not cut_short and not (multi and missing) and trusted:
-            outcome = "complete"
-        else:
-            outcome = "partial"
-        if not trusted and n < run_input["maxItems"]:
-            warnings.append(f"@{q['handle']}: {n} tweets for {q['since']} → {shift_day(q['until'], -1)}; "
-                            f"a range this wide may be incomplete, so only "
-                            f"{(oldest[i] or '')[:10] or 'nothing'} onward is counted as fetched.")
-        merged = merge_coverage(new_cov.get(key, coverage.get(key)), q, outcome, oldest[i], now)
-        if merged:
-            new_cov[key] = merged
-    if missing and raw and multi:
-        warnings.append(
-            f"Apify returned {raw} items and none for {len(missing)} handle(s) "
-            f"({', '.join('@' + h for h in missing[:5])}{'...' if len(missing) > 5 else ''}). "
-            "Your Apify plan may cap items or search terms per run (the Free plan allows 50 items).")
+    if not trusted and len(hits) < run_input["maxItems"]:
+        warnings.append(f"@{handle}: {len(hits)} tweets for {query['since']} → "
+                        f"{shift_day(query['until'], -1)}; a range this wide may be incomplete, so only "
+                        f"{(oldest or '')[:10] or 'nothing'} onward is counted as fetched.")
+    merged = merge_coverage(coverage.get(key), query, "complete" if complete else "partial", oldest, now)
     still_missing = missing_parent_ids(posts)
     if still_missing:
         warnings.append(f"{len(still_missing)} thread(s) are missing an earlier part "
                         "(not returned by Apify).")
 
-    return FetchResult(posts=posts, coverage=new_cov, raw_items=raw,
-                       run_id=_run_attr(run, "id", "id"), warnings=warnings,
-                       comment_ids=comments, thread_parents_fetched=parents)
+    return FetchResult(posts=posts, coverage={key: merged} if merged else {}, raw_items=raw,
+                       complete=complete, oldest=oldest, run_id=_run_attr(run, "id", "id"),
+                       warnings=warnings, comment_ids=comments, thread_parents_fetched=parents)

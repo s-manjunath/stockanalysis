@@ -1,18 +1,17 @@
-# Status and Open Items (5 Dec 2026)
+# Status and Open Items (7 Dec 2026)
 
 ## Tests
-70 passed (`python -m pytest -q`).
+126 passed (`python -m pytest -q`).
 
-## Backtest data
-As reported in the earlier session "Indian Stock Mentions Tracker MVP"; not re-checked against the database.
-
-| Handle | Stored tweets | State |
+## Analysis history (read from the database, 7 Dec 2026)
+| Handle | Stored tweets | Stored back to |
 |---|---|---|
-| Abhi4Research | 422 | Complete, 7 Dec 2025 to 5 Dec 2026 |
-| SWINGSTOCKSWALA | 437 | Partial; coverage marked back to 23 Nov 2026 |
-| mystockedge | 193 | Partial; coverage marked back to 12 Nov 2026 |
+| thebigbulldeals | 1597 | 3 Jan 2026 |
+| SWINGSTOCKSWALA | 437 | 23 Nov 2026 |
+| Abhi4Research | 422 | 5 Dec 2025 |
+| mystockedge | 193 | 12 Nov 2026 |
 
-The Apify Free plan fair-use limit stopped that backfill. A re-run for the two partial handles was proposed (at most about USD 0.28) and, as far as the transcript shows, not run.
+The other six handles have none. Last history fetch: 5 Dec 2026.
 
 ## Known limitations
 - A mention is treated as a buy call, including sell, avoid or news tweets.
@@ -20,8 +19,12 @@ The Apify Free plan fair-use limit stopped that backfill. A re-run for the two p
 - With a 1-year lookback, 1Y results stay pending.
 - Small samples (under about 30 scored calls) say little about a handle.
 - The git repository is local only (no remote).
+- About 360 stocks have no sector or industry (Yahoo rate limit); run `python -m stocktracker.setup_symbols --classify` again.
+
+## Approval state
+All 10 handles are approved.
 
 ## Possible next work (not agreed)
-- Finish the two partial backfills.
+- Fetch the missing and partial analysis histories.
 - Classify buy, sell and neutral intent.
 - Add `APIFY_FETCH_THREAD_PARENTS` to `.env.example`.

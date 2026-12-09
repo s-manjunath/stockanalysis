@@ -1,4 +1,4 @@
-# Backtest and Track Record
+# Backtest (XSource Analysis)
 
 ## Calls
 - Every stock mention by a tracked handle is a call, treated as a buy.
@@ -22,8 +22,5 @@ Calls, win rate (share with return > 0), average, median, best, worst, pending.
 - Short run: mean of the average returns of horizons up to 30 days. Long run: the same for longer ones.
 - Edge: whichever of the two is higher.
 
-## Datasets
-- **Fetched:** backtest tables only.
-- **Demo history:** generated tweets, real prices; never stored.
-
-CLI: `python backtest.py [--handle NAME] [--days 365] [--demo] [--bullish] [--horizons 7,14,30]`
+## Input
+Stored analysis tweets only (the `bt_` tables).

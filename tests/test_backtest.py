@@ -5,12 +5,15 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-import apify_fetcher
-import backtest
-import fetcher
-import storage
-from setup_symbols import FALLBACK_SYMBOLS, build_symbols
-from test_tracker import XSearch, tw
+from stocktracker.setup_symbols import FALLBACK_SYMBOLS, build_symbols
+from test_core import XSearch, tw
+
+from stocktracker import config
+from stocktracker import storage
+from stocktracker.analysis import backtest
+from stocktracker.fetching import apify
+from stocktracker.fetching import fetcher
+from stocktracker.market import prices as market_prices
 
 NOW = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)   # Saturday 5 Dec 2026, 17:30 IST
 TODAY = date(2026, 12, 5)
@@ -43,15 +46,15 @@ def post(pid, handle, text, created: datetime, source="apify"):
 
 def ist(y, m, d, hh=10, mm=0) -> datetime:
     """A time in India, as UTC."""
-    return datetime(y, m, d, hh, mm, tzinfo=backtest.IST).astimezone(timezone.utc)
+    return datetime(y, m, d, hh, mm, tzinfo=config.IST).astimezone(timezone.utc)
 
 
 # =============================================================================
 # 1. Weekend / holiday tweets roll forward to the next session's close
 # =============================================================================
 def test_entry_uses_same_day_close_on_a_trading_day():
-    c = backtest.Closes(closes())
-    status, day, price = backtest.entry_point(c, date(2026, 11, 18), TODAY)  # Wednesday
+    c = market_prices.Closes(closes())
+    status, day, price = market_prices.entry_point(c, date(2026, 11, 18), TODAY)  # Wednesday
     assert (status, day) == ("ok", date(2026, 11, 18))
     assert price == closes()["2026-11-18"]
 
@@ -63,24 +66,24 @@ def test_entry_uses_same_day_close_on_a_trading_day():
     (date(2026, 1, 24), date(2026, 1, 27)),     # Saturday before a Monday holiday -> Tuesday
 ])
 def test_weekend_and_holiday_tweets_roll_to_next_session(tweet_day, entry_day):
-    c = backtest.Closes(closes())
-    status, day, price = backtest.entry_point(c, tweet_day, TODAY)
+    c = market_prices.Closes(closes())
+    status, day, price = market_prices.entry_point(c, tweet_day, TODAY)
     assert status == "ok" and day == entry_day and price == closes()[entry_day.isoformat()]
 
 
 def test_tweet_day_is_the_indian_calendar_day():
     # 20:00 UTC Friday = 01:30 IST Saturday: entry is Monday's close, not Friday's.
-    assert backtest.ist_day("2026-11-13T20:00:00+00:00") == date(2026, 11, 14)
-    c = backtest.Closes(closes())
-    assert backtest.entry_point(c, backtest.ist_day("2026-11-13T20:00:00+00:00"), TODAY)[1] == date(2026, 11, 16)
+    assert config.ist_day("2026-11-13T20:00:00+00:00") == date(2026, 11, 14)
+    c = market_prices.Closes(closes())
+    assert market_prices.entry_point(c, config.ist_day("2026-11-13T20:00:00+00:00"), TODAY)[1] == date(2026, 11, 16)
 
 
 def test_entry_pending_until_next_session_closes_and_no_data_for_unlisted():
-    c = backtest.Closes(closes())               # last close Fri 4 Dec
-    assert backtest.entry_point(c, TODAY, TODAY)[0] == "pending"           # Saturday tweet
-    assert backtest.entry_point(backtest.Closes({}), date(2026, 11, 18), TODAY)[0] == "no_data"
-    listed_later = backtest.Closes(closes(start=date(2026, 6, 1)))
-    assert backtest.entry_point(listed_later, date(2026, 3, 2), TODAY)[0] == "no_data"
+    c = market_prices.Closes(closes())               # last close Fri 4 Dec
+    assert market_prices.entry_point(c, TODAY, TODAY)[0] == "pending"           # Saturday tweet
+    assert market_prices.entry_point(market_prices.Closes({}), date(2026, 11, 18), TODAY)[0] == "no_data"
+    listed_later = market_prices.Closes(closes(start=date(2026, 6, 1)))
+    assert market_prices.entry_point(listed_later, date(2026, 3, 2), TODAY)[0] == "no_data"
 
 
 # =============================================================================
@@ -118,8 +121,8 @@ def test_returns_across_all_horizons_and_pending():
 
 
 def test_return_formula_and_negative_returns():
-    assert backtest.pct_return(200, 250) == pytest.approx(25.0)
-    assert backtest.pct_return(200, 150) == pytest.approx(-25.0)
+    assert market_prices.pct_return(200, 250) == pytest.approx(25.0)
+    assert market_prices.pct_return(200, 150) == pytest.approx(-25.0)
     falling = {d: 500 - i for i, d in enumerate(closes())}
     row = backtest.evaluate_calls([{"handle": "A", "symbol": "X", "tweet_day": "2026-06-01",
                                     "created_at": "z"}], {"X": falling}, TODAY)[0]
@@ -127,15 +130,15 @@ def test_return_formula_and_negative_returns():
 
 
 def test_forward_target_pending_when_its_session_has_not_closed():
-    c = backtest.Closes(closes())                          # last close Fri 4 Dec
+    c = market_prices.Closes(closes())                          # last close Fri 4 Dec
     # Entry Fri 27 Nov + 7 = Fri 4 Dec: closed -> ok.  Entry Mon 30 Nov + 7 = Mon 7 Dec -> future.
-    assert backtest.forward_point(c, date(2026, 11, 27), 7, TODAY)[0] == "ok"
-    assert backtest.forward_point(c, date(2026, 11, 30), 7, TODAY)[0] == "pending"
+    assert market_prices.forward_point(c, date(2026, 11, 27), 7, TODAY)[0] == "ok"
+    assert market_prices.forward_point(c, date(2026, 11, 30), 7, TODAY)[0] == "pending"
     # Target is today (Saturday): the next session hasn't happened -> pending, not "no data".
-    assert backtest.forward_point(c, date(2026, 11, 28), 7, TODAY)[0] == "pending"
+    assert market_prices.forward_point(c, date(2026, 11, 28), 7, TODAY)[0] == "pending"
     # A suspended stock with no prices for weeks after the target -> no_data.
-    gap = backtest.Closes({k: v for k, v in closes().items() if not "2026-03-01" <= k <= "2026-04-30"})
-    assert backtest.forward_point(gap, date(2026, 2, 2), 30, TODAY)[0] == "no_data"
+    gap = market_prices.Closes({k: v for k, v in closes().items() if not "2026-03-01" <= k <= "2026-04-30"})
+    assert market_prices.forward_point(gap, date(2026, 2, 2), 30, TODAY)[0] == "no_data"
 
 
 # =============================================================================
@@ -227,16 +230,16 @@ class FakeYahoo:
 def test_prices_downloaded_once_then_cached(tmp_path):
     db = storage.SqliteStorage(tmp_path / "t.db")
     yahoo = FakeYahoo({"RELIANCE": closes(), "BEL": closes(base=50)})
-    rep = backtest.ensure_prices(db, ["RELIANCE", "BEL", "NOPE"], date(2026, 1, 5), TODAY, downloader=yahoo)
+    rep = market_prices.ensure_prices(db, ["RELIANCE", "BEL", "NOPE"], date(2026, 1, 5), TODAY, downloader=yahoo)
     assert rep["requested"] == 3 and rep["missing"] == ["NOPE"] and rep["error"] is None
     assert yahoo.calls == [(["BEL", "NOPE", "RELIANCE"], date(2025, 12, 29), TODAY)]  # one batch, 7-day lead
     assert db.load_prices(["BEL"])["BEL"]["2026-01-05"] == closes(base=50)["2026-01-05"]
 
-    rep = backtest.ensure_prices(db, ["RELIANCE", "BEL", "NOPE"], date(2026, 1, 5), TODAY, downloader=yahoo)
+    rep = market_prices.ensure_prices(db, ["RELIANCE", "BEL", "NOPE"], date(2026, 1, 5), TODAY, downloader=yahoo)
     assert rep["requested"] == 0 and len(yahoo.calls) == 1                           # all cached
-    backtest.ensure_prices(db, ["BEL"], date(2025, 12, 1), TODAY, downloader=yahoo)  # earlier start
+    market_prices.ensure_prices(db, ["BEL"], date(2025, 12, 1), TODAY, downloader=yahoo)  # earlier start
     assert yahoo.calls[-1][0] == ["BEL"] and len(yahoo.calls) == 2
-    backtest.ensure_prices(db, ["BEL"], date(2026, 1, 5), TODAY, downloader=yahoo, force=True)
+    market_prices.ensure_prices(db, ["BEL"], date(2026, 1, 5), TODAY, downloader=yahoo, force=True)
     assert len(yahoo.calls) == 3
 
 
@@ -245,7 +248,7 @@ def test_price_download_failure_is_reported_not_raised(tmp_path):
 
     def down(*a):
         raise ConnectionError("Yahoo unreachable")
-    rep = backtest.ensure_prices(db, ["RELIANCE"], date(2026, 1, 5), TODAY, downloader=down)
+    rep = market_prices.ensure_prices(db, ["RELIANCE"], date(2026, 1, 5), TODAY, downloader=down)
     assert "Yahoo unreachable" in rep["error"] and db.price_fetches() == {}
 
 
@@ -269,7 +272,7 @@ def test_run_backtest_on_stored_tweets(project):
     # Dashboard tweets are a separate set: the backtest never reads them.
     db.save_tweets([post("9", "A", "$INFY breakout", ist(2026, 11, 2))], [], {})
     yahoo = FakeYahoo({"RELIANCE": closes(), "BEL": closes(base=50, step=-0.1)})
-    res = backtest.run_backtest("fetched", days=365, store=db, handles_path=path / "handles.md",
+    res = backtest.run_backtest(days=365, store=db, handles_path=path / "handles.md",
                                 symbols_path=path / "nse_symbols.json", now=NOW, downloader=yahoo)
     assert res["today"] == "2026-12-05" and res["prices"]["requested"] == 2
     rel = next(c for c in res["calls"] if c["symbol"] == "RELIANCE")
@@ -281,24 +284,11 @@ def test_run_backtest_on_stored_tweets(project):
     assert {r["handle"] for r in res["comparison"]} == {"A", "B"}
     assert "INFY" not in {c["symbol"] for c in res["calls"]}
     assert res["scorecard"]["A"]["horizons"]["6M"]["win_rate"] == 100.0
-    assert backtest.default_dataset(db) == "fetched"
 
-    only_b = backtest.run_backtest("fetched", handle="b", days=365, store=db,
+    only_b = backtest.run_backtest(handle="b", days=365, store=db,
                                    handles_path=path / "handles.md",
                                    symbols_path=path / "nse_symbols.json", now=NOW, downloader=yahoo)
     assert [c["handle"] for c in only_b["calls"]] == ["B"] and len(yahoo.calls) == 1  # cached
-
-
-def test_demo_history_dataset_is_deterministic_and_never_stored(project):
-    path, db = project
-    yahoo = FakeYahoo({s: closes() for s, _ in __import__("tracker")._SEED_STOCKS})
-    kw = dict(days=365, store=db, handles_path=path / "handles.md",
-              symbols_path=path / "nse_symbols.json", now=NOW, downloader=yahoo)
-    a, b = backtest.run_backtest("demo", **kw), backtest.run_backtest("demo", **kw)
-    assert a["calls"] and [c["tweet_id"] for c in a["calls"]] == [c["tweet_id"] for c in b["calls"]]
-    assert a["dataset_label"].startswith("Demo") and db.load_tweets()["posts"] == []
-    assert all(c["source"] == "demo_history" for c in a["calls"])
-    assert a["scorecard"]["A"]["horizons"]["7D"]["calls"] > 0
 
 
 # =============================================================================
@@ -322,7 +312,7 @@ def test_history_sync_backfills_to_lookback_within_cap(project):
     assert bt.load_tweets()["coverage"]["a"]["since"] == "2025-12-05"    # whole year stored
     assert len(bt.load_tweets()["posts"]) == 120 and rep["new_posts"] == 120
     assert len(client.calls) == 13                                       # one run per ~month
-    assert all(apify_fetcher.span_days(_term_range(c)) <= apify_fetcher.TRUSTED_SPAN_DAYS
+    assert all(apify.span_days(_term_range(c)) <= apify.TRUSTED_SPAN_DAYS
                for c in client.calls)
     assert bt.list_runs()[-1]["kind"] == "backtest" and len(bt.list_runs()) == 1
     # Stored in the backtest tables only: the dashboard's tweets and runs are untouched.
@@ -359,9 +349,9 @@ class RecentOnly(XSearch):
     def call(self, run_input=None, max_items=None, **kw):
         res = super().call(run_input, max_items)
         r = _term_range({"run_input": run_input})
-        if apify_fetcher.span_days(r) > 40:
-            cutoff = apify_fetcher.shift_day(r["until"], -21)
-            self._current = [t for t in self._current if apify_fetcher._parse_any_dt(
+        if apify.span_days(r) > 40:
+            cutoff = apify.shift_day(r["until"], -21)
+            self._current = [t for t in self._current if apify._parse_any_dt(
                 t["createdAt"]).strftime("%Y-%m-%d") >= cutoff]
         return res
 
@@ -410,6 +400,8 @@ def test_plan_cap_marks_runs_cut_short_even_if_more_items_were_asked(project):
             return res
 
     tweets = [tw(f"a{i}", "A", "$RELIANCE", 1 + i * 2) for i in range(80)]
+    db.sync_handles(["A"])
+    db.set_status("A", "approved")
     fetcher.run_fetch(fetcher.FetchOptions(days=30, max_items=300), store=db, client=FreePlan(tweets),
                       handles_path=path / "handles.md", now=NOW)
     assert db.load_tweets()["coverage"]["a"]["since"] > "2026-11-05"   # not the whole 30 days
@@ -436,7 +428,7 @@ def test_backtest_scope_has_its_own_tables_and_shares_handle_ids(project):
     assert a["tweets"] == 1 and a["coverage_since"] == "2026-01-01"
     assert next(h for h in db.list_handles() if h["handle"] == "A")["tweets"] == 0
     # Raw Apify output for the backtest goes to its own folder.
-    assert "backtest_raw" in str(bt.raw_dir) and bt.raw_dir != db.raw_dir
+    assert bt.raw_dir == db.raw_dir / "backtest"
     # A dashboard save does not touch the backtest version.
     v = bt.tweets_version()
     db.save_tweets([post("2", "B", "$BEL", ist(2026, 11, 3))], [], {})
@@ -495,7 +487,7 @@ def test_custom_horizons_flow_through_evaluation_scorecard_and_comparison(projec
     assert comp["21D_win_rate"] == 100.0 and "1M_avg" not in comp
 
     db.backtest().save_tweets([post("1", "A", "$RELIANCE buy", ist(2026, 6, 1))], [], {})
-    res = backtest.run_backtest("fetched", days=365, store=db, handles_path=path / "handles.md",
+    res = backtest.run_backtest(days=365, store=db, handles_path=path / "handles.md",
                                 symbols_path=path / "nse_symbols.json", now=NOW,
                                 downloader=FakeYahoo({"RELIANCE": closes()}), horizons=[14, 120])
     assert [lb for lb, _ in res["horizons"]] == ["14D", "4M"]
