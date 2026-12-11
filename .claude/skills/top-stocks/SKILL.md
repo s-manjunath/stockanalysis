@@ -1,7 +1,7 @@
 ---
 name: top-stocks
 description: List the top stocks (default 5) mentioned by approved X handles in the stock tracker, ranked like the Stock Board. Use when asked for the top, most mentioned or trending stocks. Reads stored tweets only; never fetches.
-allowed-tools: Bash
+allowed-tools: Bash(python .claude/skills/top-stocks/top_stocks.py:*), PowerShell(python .claude/skills/top-stocks/top_stocks.py:*)
 ---
 
 # Top stocks
@@ -12,7 +12,8 @@ Run from the project root (the folder with `app.py` and `stocktracker/`):
 python .claude/skills/top-stocks/top_stocks.py
 ```
 
-Options from the user's request: `-n 10` (how many), `--days 30` (window), `--bullish`.
+Options from the user's request: `-n 10` (how many), `--days 30` (window; default as on
+the Stock Board), `--bullish`.
 
 ## Report
 

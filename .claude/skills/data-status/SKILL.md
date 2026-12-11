@@ -1,7 +1,7 @@
 ---
 name: data-status
 description: Report what the stock mentions tracker has stored - tweets per handle, how fresh each handle is, fetch runs, prices and backtest tables in data/tracker.db. Use when asked what data we have, how fresh or stale it is, which handles need fetching, or before planning a fetch. Never fetches and spends no Apify credits.
-allowed-tools: Bash, Read
+allowed-tools: Read, Bash(python -m stocktracker.fetching.fetcher status), Bash(python -m stocktracker.storage), PowerShell(python -m stocktracker.fetching.fetcher status), PowerShell(python -m stocktracker.storage)
 ---
 
 # Data status

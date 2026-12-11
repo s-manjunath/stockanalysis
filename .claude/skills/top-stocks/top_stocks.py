@@ -4,11 +4,12 @@ import os
 import sys
 
 sys.path.insert(0, os.getcwd())
+from stocktracker import config  # noqa: E402
 from stocktracker.analysis.leaderboard import build_summary  # noqa: E402
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument("-n", type=int, default=5, help="how many stocks")
-ap.add_argument("--days", type=int, default=7, help="lookback window")
+ap.add_argument("--days", type=int, default=config.default_lookback_days(), help="lookback window")
 ap.add_argument("--bullish", action="store_true", help="count bullish mentions only")
 args = ap.parse_args()
 

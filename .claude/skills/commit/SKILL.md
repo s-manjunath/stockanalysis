@@ -18,7 +18,7 @@ Never merge the pull request; the user does that on GitHub.
 
 ## Git on this computer
 
-`git` is not on PATH. In PowerShell start with:
+`git` is not on PATH in every shell. In PowerShell start with:
 
 ```powershell
 $git = 'D:\Softwares\Git\cmd\git.exe'
