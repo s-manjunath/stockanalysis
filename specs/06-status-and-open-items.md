@@ -18,7 +18,6 @@ The other six handles have none. Last history fetch: 5 Dec 2026.
 - The bullish filter does not understand negation.
 - With a 1-year lookback, 1Y results stay pending.
 - Small samples (under about 30 scored calls) say little about a handle.
-- The git repository is local only (no remote).
 - About 360 stocks have no sector or industry (Yahoo rate limit); run `python -m stocktracker.setup_symbols --classify` again.
 
 ## Approval state

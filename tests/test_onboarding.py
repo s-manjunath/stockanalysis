@@ -1,7 +1,7 @@
 """Onboarding, approval, the evaluation hint and page smoke tests."""
 import json
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -134,7 +134,9 @@ def pages(env, monkeypatch):
     monkeypatch.setattr(config, "SYMBOLS_PATH", path / "nse_symbols.json")
     db.sync_handles(["A", "B"])
     db.set_status("A", "approved")
-    db.save_tweets([post("1", "A", "$RELIANCE")], [], {})
+    # Pages read the real clock, so this post is dated to stay inside the board's window.
+    recent = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    db.save_tweets([{**post("1", "A", "$RELIANCE"), "created_at": recent}], [], {})
 
     def run(script, **state):
         # Through app.py, so links between pages resolve.
