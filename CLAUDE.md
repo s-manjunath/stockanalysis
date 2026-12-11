@@ -5,8 +5,8 @@ each handle's mentions, to shortlist swing-trade and long-term ideas.
 Specs are in `specs/` (start at `specs/README.md`).
 
 ## Rules
-- Never run a tweet fetch (button, or `fetcher fetch` / `backtest`): it spends my
-  Apify credits. `status` and `--dry-run` are free.
+- Never run a tweet fetch (button, or `fetcher fetch` / `backtest` /
+  `rebuild --fill-threads`): it spends my Apify credits. `status` and `--dry-run` are free.
 - Never print or copy values from `.env`.
 - `data/` is real data. Back it up before changing tables or deleting anything.
 - Do not approve, pause or reject handles unless I ask.
@@ -19,7 +19,9 @@ Specs are in `specs/` (start at `specs/README.md`).
 - Tests: `python -m pytest -q`
 - What is stored: `python -m stocktracker.fetching.fetcher status`
 - Symbols, cap and industry: `python -m stocktracker.setup_symbols --classify`
-- `git` is not on PATH.
+- If `git` is not found, it is `D:\Softwares\Git\cmd\git.exe`.
+- Back up the database (copying `tracker.db` alone can miss recent writes):
+  `python -c "import sqlite3, time; s = sqlite3.connect('data/tracker.db'); d = sqlite3.connect('data/backups/tracker_' + time.strftime('%Y%m%d_%H%M%S') + '.db'); s.backup(d); d.close(); s.close()"`
 
 ## Layout
 - `stocktracker/`: `storage/` (all persisted data), `fetching/`, `market/`, `analysis/`
