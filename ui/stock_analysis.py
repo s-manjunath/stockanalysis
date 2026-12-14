@@ -18,7 +18,10 @@ from ui.run_analysis import plain
 
 source, store = common.page_context()
 
-BADGE = {indicators.STRONG: "green", indicators.NEUTRAL: "orange", indicators.WEAK: "red",
+# rating -> (colour of the box, what it says)
+VERDICTS = {indicators.STRONG: (st.success, "Invest"), indicators.NEUTRAL: (st.info, "Neutral"),
+            indicators.WEAK: (st.error, "Don't invest")}
+BADGE = {indicators.STRONG: "green", indicators.NEUTRAL: "blue", indicators.WEAK: "red",
          indicators.NO_DATA: "gray"}
 
 
@@ -46,13 +49,37 @@ def signed(value) -> str:
     return "n/a" if value is None else f"{value:+.1f}%"
 
 
-def price_section(symbol: str) -> None:
-    with st.spinner("Getting closing prices from Yahoo Finance..."):
-        closes, error = agent.price_history(store, symbol)
+def banner(title: str, rating: str | None, note: str = "") -> None:
+    """One coloured verdict; grey when there is no rating to colour."""
+    if rating in VERDICTS:
+        box, verdict = VERDICTS[rating]
+        box(f"**{title}: {verdict}**  \nRated {rating}{note}")
+        return
+    with st.container(border=True):
+        st.markdown(f":gray[**{title}: {rating or 'Not analysed'}**]  \n:gray[{note or 'No rating yet'}]")
+
+
+def verdict_section(symbol: str, trend: dict) -> None:
+    fundamental, price = st.columns(2)
+    record = store.latest_analysis(symbol)
+    with fundamental:
+        if record:
+            banner("Fundamentals", record["rating"],
+                   f" on {pd.Timestamp(record['close_day']):%d %b %Y}")
+        else:
+            banner("Fundamentals", None, "Run the analysis below")
+    with price:
+        day = trend.get("price_date")
+        banner("Price trend", trend["trend_rating"],
+               f" on {pd.Timestamp(day):%d %b %Y}" if day and trend["trend_rating"] in VERDICTS
+               else "Needs 200 days of prices")
+    st.caption("Screening signals from public data, not investment advice.")
+
+
+def price_section(closes: dict, error: str | None, found: dict) -> None:
     if error:
         st.warning(f"Could not download prices ({error}). Showing the saved ones.",
                    icon=":material/cloud_off:")
-    found = indicators.compute(closes)
     st.subheader("Price and moving averages")
     st.markdown(f"Trend: {badge(found['trend_rating'])} {found['trend_reason']}")
     if not found["sessions"]:
@@ -137,11 +164,18 @@ if symbol not in symbols:
 company = symbols[symbol]
 common.header(company.get("name", symbol), " · ".join(
     [symbol, *(company[f] for f in ("cap", "sector", "industry") if company.get(f))]))
+top = st.container()  # the verdicts, filled once the prices are in
 st.link_button("Open on screener.in", board_prices.screener_url(symbol),
                icon=":material/open_in_new:")
 
+with st.spinner("Getting closing prices from Yahoo Finance..."):
+    closes, price_error = agent.price_history(store, symbol)
+trend = indicators.compute(closes)
+with top:
+    verdict_section(symbol, trend)
+
 # Add further sections here.
-price_section(symbol)
+price_section(closes, price_error, trend)
 figures_section(symbol)
 analysis_section(symbol, symbols)
 st.caption("A screening aid from public data, not investment advice. Check the figures before "

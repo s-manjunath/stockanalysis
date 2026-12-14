@@ -26,6 +26,13 @@ def selected_rows(event, names: list[str]) -> list[str]:
     return [names[i] for i in sorted(rows) if i < len(names)]
 
 
+def merge_ticks(ticked: list[str], page: list[str], selected: list[str]) -> list[str]:
+    """The ticked names after one page of a paged table reported its selection.
+    Names on other pages stay ticked."""
+    kept = [n for n in ticked if n not in page or n in selected]
+    return kept + [n for n in selected if n not in kept]
+
+
 def page_context() -> tuple[sources.Source, storage.SqliteStorage]:
     """The chosen source and its store. The picker appears once there are two."""
     keys = list(sources.SOURCES)

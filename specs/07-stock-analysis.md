@@ -30,6 +30,19 @@ sessions, distance from the 52-week high and low, RSI(14).
 | Neutral | anything else |
 | Not enough data | under 200 closes |
 
+## Verdict banners
+Two, at the top of the analysis page: one for fundamentals (the latest stored rating, with its
+close date) and one for the price trend.
+
+| Rating | Colour | Text |
+|---|---|---|
+| Strong | green | Invest |
+| Neutral | blue | Neutral |
+| Weak | red | Don't invest |
+| No rating | grey | Not analysed / Not enough data |
+
+They are screening signals from public data, not investment advice.
+
 ## Company figures
 Market cap, P/E (trailing, forward), price/book, ROE, ROA, debt/equity, revenue and earnings
 growth, profit and operating margin, dividend yield, and up to 5 quarters of revenue and net

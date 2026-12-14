@@ -17,6 +17,7 @@ from stocktracker.market.symbols import load_symbols
 from ui import common, run_analysis
 
 IST = "Asia/Kolkata"
+PAGE_SIZES = (10, 20, 50)
 source, store = common.page_context()
 
 
@@ -174,6 +175,32 @@ def price_columns(symbol: str) -> dict:
     }
 
 
+# --- Paging ---------------------------------------------------------------------
+size = st.session_state.get("board_page_size", 20)
+filters = (days, min_handles, q, bullish_only, tuple(caps), tuple(sectors), tuple(industries), size)
+pages = (len(rows) - 1) // size + 1
+if st.session_state.get("board_filters", filters) != filters:
+    st.session_state["board_page"] = st.session_state["board_last_page"] = 1
+st.session_state["board_filters"] = filters
+if "board_page" not in st.session_state:  # back from another page of the app
+    st.session_state["board_page"] = min(st.session_state.get("board_last_page", 1), pages)
+page = min(st.session_state["board_page"], pages)
+page_rows = rows[(page - 1) * size:page * size]
+page_symbols = [r["symbol"] for r in page_rows]
+
+# Ticks are kept by symbol, so they survive a change of page.
+on_board = {r["symbol"] for r in board}
+ticked = [s for s in st.session_state.get("board_ticked", []) if s in on_board]
+table_key = f"table_{filters}_{page}_{st.session_state.get('board_clears', 0)}"
+if table_key not in st.session_state:  # a table not on screen starts with its ticks
+    st.session_state["board_default"] = [i for i, s in enumerate(page_symbols) if s in ticked]
+
+
+def clear_ticks() -> None:
+    st.session_state["board_ticked"] = []
+    st.session_state["board_clears"] = st.session_state.get("board_clears", 0) + 1
+
+
 df = pd.DataFrame([{
     "Rank": r["rank"],
     "Symbol": board_prices.screener_url(r["symbol"], r["symbol"]),
@@ -187,17 +214,17 @@ df = pd.DataFrame([{
     "Total Mentions": r["total_mentions"],
     "Quoting Handles": ", ".join("@" + h for h in r["quoting_handles"]),
     "Latest Post": to_ist(r["latest_post_at"]).tz_localize(None),
-} for r in rows])
+} for r in page_rows])
 
 event = st.dataframe(
     df, hide_index=True, width="stretch", on_select="rerun", selection_mode="multi-row",
-    key=f"table_{days}_{min_handles}_{q}_{bullish_only}_{caps}_{sectors}_{industries}",
-    placeholder="—",
+    key=table_key, selection_default={"selection": {"rows": st.session_state["board_default"]}},
+    placeholder="—", height="content",
     column_config={
         "Rank": st.column_config.NumberColumn(width="small"),
         "Symbol": st.column_config.LinkColumn(display_text=r"#(.*)$", help="Opens screener.in"),
         "Company": st.column_config.ButtonColumn(
-            alignment="left", key="board_company_click",
+            "Company · analyse", type="primary", alignment="left", key="board_company_click",
             help="Opens the stock's analysis page"),
         **{name: st.column_config.NumberColumn(format="₹%.2f")
            for name in ("Latest Close", "Price at First Mention", "Price When Added")},
@@ -210,6 +237,13 @@ event = st.dataframe(
         "Latest Post": st.column_config.DatetimeColumn(format="DD MMM YYYY, HH:mm", help="IST"),
     },
 )
+c_count, c_size, c_pages = st.columns([2, 1, 3], vertical_alignment="center")
+c_count.caption(f"{(page - 1) * size + 1}–{(page - 1) * size + len(page_rows)} of {len(rows)} stocks")
+c_size.selectbox("Stocks per page", PAGE_SIZES, index=1, key="board_page_size",
+                 label_visibility="collapsed", format_func=lambda n: f"{n} per page")
+with c_pages:
+    st.pagination(pages, key="board_page")
+st.session_state["board_last_page"] = page
 st.caption("Tick one row to see its posts, or several to analyse them. Click a company for its "
            "analysis page, a symbol for screener.in. A thread counts as one mention.")
 st.caption(f"Closes up to {board_prices.last_close_day():%d %b %Y} from Yahoo Finance, adjusted "
@@ -218,17 +252,23 @@ st.caption(f"Closes up to {board_prices.last_close_day():%d %b %Y} from Yahoo Fi
 
 # --- Company click: that stock's analysis page ---------------------------------
 if click := st.session_state.get("board_company_click"):
-    st.switch_page("ui/stock_analysis.py", query_params={"symbol": rows[click["row"]]["symbol"]})
+    st.switch_page("ui/stock_analysis.py", query_params={"symbol": page_symbols[click["row"]]})
 
 # --- Ticked rows: analysis, and one stock's posts -------------------------------
 selected = sorted(event.selection.rows) if event and event.selection else []
-ticked = [rows[i]["symbol"] for i in selected if i < len(rows)]
+ticked = common.merge_ticks(ticked, page_symbols,
+                            [page_symbols[i] for i in selected if i < len(page_symbols)])
+st.session_state["board_ticked"] = ticked
+if ticked:
+    c_ticked, c_clear = st.columns([5, 1], vertical_alignment="center")
+    c_ticked.markdown(f"**Ticked ({len(ticked)}):** {', '.join(ticked)}")
+    c_clear.button("Clear", on_click=clear_ticks, key="board_clear", width="stretch")
 run_analysis.run_button(store, ticked, load_symbols(),
                         f"Run fundamental analysis ({len(ticked)})")
 run_analysis.report()
 
 if len(ticked) == 1:
-    row = rows[selected[0]]
+    row = next(r for r in board if r["symbol"] == ticked[0])
     st.subheader(f"{row['symbol']} · {row['company']}")
     st.link_button("Open on screener.in", board_prices.screener_url(row["symbol"]),
                    icon=":material/open_in_new:")

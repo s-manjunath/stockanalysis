@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from stocktracker.market.board_prices import last_close_day
+from stocktracker.setup_symbols import FALLBACK_SYMBOLS
 from stocktracker.stock_agent import agent, fundamentals, indicators
 from stocktracker.stock_agent.llm import claude, claude_code, get_provider
 
@@ -361,3 +362,78 @@ def test_board_offers_analysis_for_ticked_rows_only(pages):  # noqa: F811
     at = open_page("ui/stock_board.py")
     button = at.button(key="analyse_open")
     assert button.disabled and button.label.endswith("(0)")
+
+
+# --- Verdict banners ----------------------------------------------------------------
+
+def saved(rating):
+    return {"symbol": "RELIANCE", "created_at": "2026-12-07T14:00:00+00:00", "close_day": "2026-12-07",
+            "price_date": "2026-12-07", "provider": "fake", "model": "fake-1", "rating": rating,
+            "result": {**ANSWER, "rating": rating}, "data": {}, "input_tokens": 1,
+            "output_tokens": 1, "cost_usd": None}
+
+
+@pytest.mark.parametrize("rating,box,text", [
+    ("Strong", "success", "Fundamentals: Invest"),
+    ("Neutral", "info", "Fundamentals: Neutral"),
+    ("Weak", "error", "Fundamentals: Don't invest"),
+])
+def test_fundamental_banner_colour(analysis_page, rating, box, text):
+    open_stock, db = analysis_page
+    db.save_analysis(saved(rating))
+    at = open_stock()
+    assert any(text in b.value and "07 Dec 2026" in b.value for b in getattr(at, box))
+
+
+def test_banners_before_an_analysis(analysis_page):
+    open_stock, _ = analysis_page
+    at = open_stock()
+    assert any("Price trend: Invest" in b.value for b in at.success)  # the fake prices rise
+    assert any("Fundamentals: Not analysed" in m.value for m in at.markdown)
+
+
+# --- The paged board ------------------------------------------------------------------
+
+def test_ticks_on_other_pages_are_kept():
+    from ui.common import merge_ticks
+    assert merge_ticks(["A"], ["C", "D"], ["D"]) == ["A", "D"]
+    assert merge_ticks(["A", "D"], ["C", "D"], []) == ["A"]
+    assert merge_ticks(["D", "A"], ["C", "D"], ["D", "C"]) == ["D", "A", "C"]
+
+
+@pytest.fixture
+def long_board(pages):  # noqa: F811
+    """The board with 30 stocks."""
+    open_page, db = pages
+    names = [s for s in sorted(FALLBACK_SYMBOLS) if s.isalpha() and s != "BSE"][:30]  # BSE: jargon
+    now = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    db.save_tweets([{"id": str(i), "handle": "A", "text": f"${s}", "source": "apify",
+                     "kind": "post", "thread_id": str(i), "created_at": now, "url": "u"}
+                    for i, s in enumerate(names)], [], {})
+    return lambda **state: open_page("ui/stock_board.py", **state)
+
+
+def table(at):
+    return at.dataframe[0].value
+
+
+def test_board_shows_one_page_at_a_time(long_board):
+    at = long_board()
+    assert list(table(at)["Rank"]) == list(range(1, 21))
+    at.session_state["board_page"] = 2
+    at.run()
+    assert list(table(at)["Rank"]) == list(range(21, 31))
+    at.selectbox(key="board_page_size").set_value(50).run()
+    assert list(table(at)["Rank"]) == list(range(1, 31))
+
+
+def test_ticks_survive_paging_and_clear(long_board):
+    first = table(long_board())["Symbol"]
+    names = [first.iloc[i].split("#")[1] for i in (0, 1)]
+    at = long_board(board_ticked=names)
+    at.session_state["board_page"] = 2
+    at.run()
+    assert at.button(key="analyse_open").label.endswith("(2)")
+    assert any(all(n in m.value for n in names) for m in at.markdown)
+    at.button(key="board_clear").click().run()
+    assert at.button(key="analyse_open").label.endswith("(0)")
