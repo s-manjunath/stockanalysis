@@ -4,6 +4,7 @@ Run:  streamlit run app.py
 
 Menu:
   Ideas    Stock Board        stocks mentioned by approved handles (never fetches)
+           Stock Analysis     one stock, opened from the board (not in the menu)
   Sources  XSource Analysis   onboard, review and approve handles; performance
   Data     Data Procurement   runs Apify only when you click a fetch button
   Tables   Tweets, Handles, Approval History, Fetch Runs, Prices (read-only)
@@ -31,7 +32,9 @@ def page(path: str, title: str, icon: str, **kw):
 
 
 st.navigation({
-    "Ideas": [page("ui/stock_board.py", "Stock Board", "leaderboard", default=True)],
+    "Ideas": [page("ui/stock_board.py", "Stock Board", "leaderboard", default=True),
+              # Opened from a stock on the board, so it is not in the menu.
+              page("ui/stock_analysis.py", "Stock Analysis", "analytics", visibility="hidden")],
     "Sources": [page("ui/source_analysis.py", "XSource Analysis", "person_search")],
     "Data": [page("ui/data_procurement.py", "Data Procurement", "cloud_download")],
     "Tables": [

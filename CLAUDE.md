@@ -12,6 +12,8 @@ Specs are in `specs/` (start at `specs/README.md`).
 - Do not approve, pause or reject handles unless I ask.
 - Only `stocktracker/fetching/` may call Apify. Viewing a page must never fetch tweets.
 - Tests never use real keys or the network.
+- Never run a paid stock analysis (the Run button, or `stock_agent.agent.run` with a real
+  provider): it spends my API credit.
 
 ## Commands (Windows PowerShell)
 - App: `python -m streamlit run app.py` (port 8501, this computer only; plain
@@ -24,7 +26,7 @@ Specs are in `specs/` (start at `specs/README.md`).
   `python -c "import sqlite3, time; s = sqlite3.connect('data/tracker.db'); d = sqlite3.connect('data/backups/tracker_' + time.strftime('%Y%m%d_%H%M%S') + '.db'); s.backup(d); d.close(); s.close()"`
 
 ## Layout
-- `stocktracker/`: `storage/` (all persisted data), `fetching/`, `market/`, `analysis/`
+- `stocktracker/`: `storage/` (all persisted data), `fetching/`, `market/`, `analysis/`, `stock_agent/`
 - `ui/`: Streamlit pages. `tests/`: tests. `data/`: database, symbol list, raw responses
 
 ## Traps

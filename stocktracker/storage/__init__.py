@@ -8,6 +8,7 @@
   meta             key/value: data version and timestamps
   prices           daily NSE closes, price_fetches: what was downloaded
   board_stocks     Stock Board stocks and the prices they started at
+  stock_analysis   saved analyses: the figures sent, the answer, tokens and cost
   bt_tweets, bt_comment_ids, bt_coverage, bt_fetch_runs
                    analysis tweets, fetched separately (store.backtest())
   + data/raw/, data/raw/backtest/   raw Apify output of the last 7 days
@@ -19,6 +20,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from stocktracker import config
+from stocktracker.storage.analysis import AnalysisStore
 from stocktracker.storage.base import BaseStore
 from stocktracker.storage.handles import HandleStore
 from stocktracker.storage.prices import PriceStore
@@ -29,7 +31,7 @@ from stocktracker.storage.tweets import TweetStore
 DB_FILE = "tracker.db"
 
 
-class SqliteStorage(HandleStore, TweetStore, PriceStore, RawStore, BaseStore):
+class SqliteStorage(HandleStore, TweetStore, PriceStore, AnalysisStore, RawStore, BaseStore):
     """`scope` picks which set of tweet tables the tweet / coverage / run-log methods
     use: "dashboard" (tweets, ...) or "backtest" (bt_tweets, ...). Handles and
     prices are shared. store.backtest() gives the backtest view.

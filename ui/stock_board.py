@@ -1,5 +1,6 @@
 """Stock Board: stocks mentioned by approved handles. Never fetches tweets (no Apify);
-it does download missing closing prices from Yahoo Finance."""
+it does download missing closing prices from Yahoo Finance. The paid analysis of
+ticked stocks runs only after its warning is confirmed."""
 from __future__ import annotations
 
 import json
@@ -11,8 +12,9 @@ from stocktracker import config
 from stocktracker.analysis import leaderboard
 from stocktracker.handles import sync_handles
 from stocktracker.market import board_prices
+from stocktracker.market.symbols import load_symbols
 
-from ui import common
+from ui import common, run_analysis
 
 IST = "Asia/Kolkata"
 source, store = common.page_context()
@@ -175,7 +177,7 @@ def price_columns(symbol: str) -> dict:
 df = pd.DataFrame([{
     "Rank": r["rank"],
     "Symbol": board_prices.screener_url(r["symbol"], r["symbol"]),
-    "Company": board_prices.screener_url(r["symbol"], r["company"]),
+    "Company": r["company"],
     "Cap": r["cap"],
     "Industry": r["industry"],
     "Sector": r["sector"],
@@ -188,13 +190,15 @@ df = pd.DataFrame([{
 } for r in rows])
 
 event = st.dataframe(
-    df, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+    df, hide_index=True, width="stretch", on_select="rerun", selection_mode="multi-row",
     key=f"table_{days}_{min_handles}_{q}_{bullish_only}_{caps}_{sectors}_{industries}",
     placeholder="—",
     column_config={
         "Rank": st.column_config.NumberColumn(width="small"),
         "Symbol": st.column_config.LinkColumn(display_text=r"#(.*)$", help="Opens screener.in"),
-        "Company": st.column_config.LinkColumn(display_text=r"#(.*)$", help="Opens screener.in"),
+        "Company": st.column_config.ButtonColumn(
+            alignment="left", key="board_company_click",
+            help="Opens the stock's analysis page"),
         **{name: st.column_config.NumberColumn(format="₹%.2f")
            for name in ("Latest Close", "Price at First Mention", "Price When Added")},
         **{name: st.column_config.NumberColumn(format="%+.1f%%")
@@ -206,15 +210,24 @@ event = st.dataframe(
         "Latest Post": st.column_config.DatetimeColumn(format="DD MMM YYYY, HH:mm", help="IST"),
     },
 )
-st.caption("Select a row to see the matching posts; click a symbol or company for screener.in. "
-           "A thread counts as one mention.")
+st.caption("Tick one row to see its posts, or several to analyse them. Click a company for its "
+           "analysis page, a symbol for screener.in. A thread counts as one mention.")
 st.caption(f"Closes up to {board_prices.last_close_day():%d %b %Y} from Yahoo Finance, adjusted "
            "for splits and dividends. First Mention: that day's close (or the next session's). "
            "When Added: the latest close when the app first recorded the stock.")
 
-# --- Selected stock's posts -----------------------------------------------------
-selected = event.selection.rows if event and event.selection else []
-if selected:
+# --- Company click: that stock's analysis page ---------------------------------
+if click := st.session_state.get("board_company_click"):
+    st.switch_page("ui/stock_analysis.py", query_params={"symbol": rows[click["row"]]["symbol"]})
+
+# --- Ticked rows: analysis, and one stock's posts -------------------------------
+selected = sorted(event.selection.rows) if event and event.selection else []
+ticked = [rows[i]["symbol"] for i in selected if i < len(rows)]
+run_analysis.run_button(store, ticked, load_symbols(),
+                        f"Run fundamental analysis ({len(ticked)})")
+run_analysis.report()
+
+if len(ticked) == 1:
     row = rows[selected[0]]
     st.subheader(f"{row['symbol']} · {row['company']}")
     st.link_button("Open on screener.in", board_prices.screener_url(row["symbol"]),

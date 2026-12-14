@@ -1,7 +1,7 @@
 # Architecture and Data
 
 ## Stack
-Python, Streamlit, pandas, Altair, SQLite, apify-client, yfinance, python-dotenv, pytest.
+Python, Streamlit, pandas, Altair, SQLite, apify-client, yfinance, anthropic, python-dotenv, pytest.
 
 ## Layout
 | Path | Role |
@@ -10,10 +10,11 @@ Python, Streamlit, pandas, Altair, SQLite, apify-client, yfinance, python-dotenv
 | `stocktracker/config.py` | Paths, `.env` settings, India time |
 | `stocktracker/handles.py`, `sources.py` | `handles.md`; source registry (only `x` today) |
 | `stocktracker/setup_symbols.py` | Build `data/nse_symbols.json`; `--classify` adds `isin`, `cap` (AMFI list, matched by ISIN then symbol), `sector` and `industry` (Yahoo Finance). Rebuilds keep them |
-| `stocktracker/storage/` | All persisted data: `schema`, `base`, `handles`, `tweets`, `prices`, `raw` |
+| `stocktracker/storage/` | All persisted data: `schema`, `base`, `handles`, `tweets`, `prices`, `analysis`, `raw` |
 | `stocktracker/fetching/` | `apify` (queries, Actor calls, normalisation, threads, coverage), `fetcher` (orchestration, CLI), `daily` (handles due, gaps, retries), `jobs` (background fetches) |
 | `stocktracker/market/` | `symbols` (matching), `prices` (Yahoo closes, trading calendar), `board_prices` (Stock Board prices, screener links) |
 | `stocktracker/analysis/` | `leaderboard`, `backtest` (calls, returns, scorecards), `evaluation` (approval hint, onboarding stage) |
+| `stocktracker/stock_agent/` | `indicators`, `fundamentals` (Yahoo), `agent` (collect, compute, judge), `llm/` (model providers) |
 | `ui/` | Pages and views; `ui/tables/` read-only tables |
 | `tests/` | `python -m pytest -q` |
 | `data/` | `tracker.db`, `nse_symbols.json`, `raw/`, `backups/` |
@@ -34,6 +35,7 @@ Flow: Apify -> `fetching` -> `storage` -> `analysis` / `market` -> UI. Viewing c
 | `HISTORY_MAX_TWEETS_PER_HANDLE` | 300 | Backtest credit guard |
 | `BACKTEST_HORIZONS` | 7,14,30,90,180,365 | Return horizons (days) |
 | `DAILY_FETCH_GAP_MINUTES` | 3 (1-30) | Wait between handles in the daily fetch |
+| `ANTHROPIC_API_KEY`, `ANALYSIS_PROVIDER`, `ANALYSIS_MODEL` | empty, `claude`, `claude-opus-5-5` | Paid stock analysis ([07](07-stock-analysis.md)) |
 
 ## SQLite: `data/tracker.db` (WAL mode)
 | Table | Content |
@@ -44,6 +46,7 @@ Flow: Apify -> `fetching` -> `storage` -> `analysis` / `market` -> UI. Viewing c
 | `bt_tweets`, `bt_comment_ids`, `bt_coverage`, `bt_fetch_runs` | Backtest scope |
 | `prices`, `price_fetches` | Cached daily closes and fetched ranges |
 | `board_stocks` | Each board stock's first-mention and when-added date and price |
+| `stock_analysis` | Saved analyses: figures sent, answer, model, tokens, cost |
 | `meta` | Data version and timestamps |
 
 - `store.backtest()` returns the backtest view; handles and prices are shared.

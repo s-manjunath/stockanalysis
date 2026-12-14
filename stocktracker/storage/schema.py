@@ -85,6 +85,23 @@ CREATE TABLE IF NOT EXISTS price_fetches (
     rows        INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS stock_analysis (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol        TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    close_day     TEXT NOT NULL,        -- the latest NSE close when it ran
+    price_date    TEXT,
+    provider      TEXT NOT NULL,
+    model         TEXT NOT NULL,
+    rating        TEXT NOT NULL,
+    result        TEXT NOT NULL,        -- the model's answer (JSON)
+    data          TEXT NOT NULL,        -- the figures sent to it (JSON)
+    input_tokens  INTEGER,
+    output_tokens INTEGER,
+    cost_usd      REAL
+);
+CREATE INDEX IF NOT EXISTS stock_analysis_symbol ON stock_analysis(symbol, id);
+
 -- Analysis (backtest) tweets, fetched separately from the Stock Board's.
 -- Same layout as tweets / comment_ids / fetch_runs; handles (and ids) are shared.
 CREATE TABLE IF NOT EXISTS bt_tweets (
@@ -124,7 +141,8 @@ POST_COLUMNS = ("id", "text", "created_at", "url", "source", "kind", "thread_id"
                 "in_reply_to_id", "parent_missing")
 
 TABLES = ("handles", "tweets", "comment_ids", "fetch_runs", "prices",
-          "bt_tweets", "bt_comment_ids", "bt_fetch_runs", "handle_decisions", "board_stocks")
+          "bt_tweets", "bt_comment_ids", "bt_fetch_runs", "handle_decisions", "board_stocks",
+          "stock_analysis")
 
 SCOPES = {
     # scope: (tweets table, comment ids table, fetch-run table, meta key prefix, raw folder)
