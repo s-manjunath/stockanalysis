@@ -437,3 +437,15 @@ def test_ticks_survive_paging_and_clear(long_board):
     assert any(all(n in m.value for n in names) for m in at.markdown)
     at.button(key="board_clear").click().run()
     assert at.button(key="analyse_open").label.endswith("(0)")
+
+
+def test_thread_posts_are_shown_as_plain_text(pages):  # noqa: F811
+    open_page, db = pages
+    now = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    hostile = "$BEL ![x](https://example.invalid/p.png) [safe](https://example.invalid)"
+    db.save_tweets([{"id": str(i), "handle": "A", "text": text, "source": "apify", "kind": "post",
+                     "thread_id": "t", "created_at": now, "url": "u"}
+                    for i, text in enumerate([hostile, "more"], start=1)], [], {})
+    at = open_page("ui/stock_board.py", board_ticked=["BEL"])
+    assert hostile in [t.value for t in at.text]
+    assert not any("example.invalid" in e.value for e in [*at.info, *at.markdown])

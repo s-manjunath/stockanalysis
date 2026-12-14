@@ -292,4 +292,6 @@ if len(ticked) == 1:
                 note = " · mentions this stock" if mentions else ""
                 note += "" if part["in_window"] else " · outside window"
                 st.caption(f"{i}/{len(parts)} · {to_ist(part['created_at']):%d %b, %H:%M}{note}")
-                (st.info if mentions else st.text)(part["text"])
+                # Post text comes from X, so it is never rendered as Markdown.
+                with st.container(border=mentions):
+                    st.text(part["text"])
