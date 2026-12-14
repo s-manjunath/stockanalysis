@@ -67,7 +67,7 @@ def verdict_section(symbol: str, trend: dict) -> None:
             banner("Fundamentals", record["rating"],
                    f" on {pd.Timestamp(record['close_day']):%d %b %Y}")
         else:
-            banner("Fundamentals", None, "Run the analysis below")
+            banner("Fundamentals", None, "Run the analysis to rate it")
     with price:
         day = trend.get("price_date")
         banner("Price trend", trend["trend_rating"],
@@ -129,7 +129,7 @@ def figures_section(symbol: str) -> None:
         } for q in found["quarters"]]), hide_index=True, width="stretch")
 
 
-def analysis_section(symbol: str, symbols: dict) -> None:
+def analysis_section(symbol: str) -> None:
     st.subheader("Fundamental analysis")
     record = store.latest_analysis(symbol)
     if not record:
@@ -146,8 +146,6 @@ def analysis_section(symbol: str, symbols: dict) -> None:
         cost = "" if record["cost_usd"] is None else f" · cost {run_analysis.money(record['cost_usd'])}"
         st.caption(f"`{record['model']}` · made {common.ist(record['created_at'])} IST on the close "
                    f"of {pd.Timestamp(record['close_day']):%d %b %Y}{cost}")
-    run_analysis.run_button(store, [symbol], symbols, "Run fundamental analysis")
-    run_analysis.report()
 
 
 if not config.SYMBOLS_PATH.exists():
@@ -165,8 +163,11 @@ company = symbols[symbol]
 common.header(company.get("name", symbol), " · ".join(
     [symbol, *(company[f] for f in ("cap", "sector", "industry") if company.get(f))]))
 top = st.container()  # the verdicts, filled once the prices are in
-st.link_button("Open on screener.in", board_prices.screener_url(symbol),
-               icon=":material/open_in_new:")
+with st.container(horizontal=True):
+    run_analysis.run_button(store, [symbol], symbols, "Run fundamental analysis")
+    st.link_button("Open on screener.in", board_prices.screener_url(symbol),
+                   icon=":material/open_in_new:")
+run_analysis.report()
 
 with st.spinner("Getting closing prices from Yahoo Finance..."):
     closes, price_error = agent.price_history(store, symbol)
@@ -177,6 +178,6 @@ with top:
 # Add further sections here.
 price_section(closes, price_error, trend)
 figures_section(symbol)
-analysis_section(symbol, symbols)
+analysis_section(symbol)
 st.caption("A screening aid from public data, not investment advice. Check the figures before "
            "acting on them.")

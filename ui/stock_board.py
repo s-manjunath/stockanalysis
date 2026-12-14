@@ -204,7 +204,7 @@ def clear_ticks() -> None:
 df = pd.DataFrame([{
     "Rank": r["rank"],
     "Symbol": board_prices.screener_url(r["symbol"], r["symbol"]),
-    "Company": r["company"],
+    "Company": f":material/query_stats: {r['company']}",
     "Cap": r["cap"],
     "Industry": r["industry"],
     "Sector": r["sector"],
@@ -224,7 +224,7 @@ event = st.dataframe(
         "Rank": st.column_config.NumberColumn(width="small"),
         "Symbol": st.column_config.LinkColumn(display_text=r"#(.*)$", help="Opens screener.in"),
         "Company": st.column_config.ButtonColumn(
-            "Company · analyse", type="primary", alignment="left", key="board_company_click",
+            "Company · analyse", type="secondary", alignment="left", key="board_company_click",
             help="Opens the stock's analysis page"),
         **{name: st.column_config.NumberColumn(format="₹%.2f")
            for name in ("Latest Close", "Price at First Mention", "Price When Added")},
