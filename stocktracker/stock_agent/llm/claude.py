@@ -1,4 +1,4 @@
-"""Claude as the judging model. A call here spends paid API credit."""
+"""Claude through the API with a key. A call here spends paid API credit."""
 from __future__ import annotations
 
 import json
@@ -24,6 +24,7 @@ TYPICAL_TOKENS = ((1500, 700), (2500, 3000))  # (input, output) per stock: low, 
 
 class ClaudeProvider:
     name = "claude"
+    agreement = "I understand this uses paid API credit"
 
     def __init__(self, model: str | None = None, client=None):
         self.model = model or DEFAULT_MODEL
@@ -47,12 +48,14 @@ class ClaudeProvider:
             return None
         return (usage["input_tokens"] * price[0] + usage["output_tokens"] * price[1]) / 1e6
 
-    def estimate(self, stocks: int) -> tuple[float, float] | None:
-        """(low, high) USD for this many stocks; None for a model with no known price."""
-        if self.model not in PRICES:
-            return None
-        low, high = (self.cost({"input_tokens": i, "output_tokens": o}) for i, o in TYPICAL_TOKENS)
-        return low * stocks, high * stocks
+    def notice(self, stocks: int) -> str:
+        cost = "an amount this app cannot estimate for this model"
+        if self.model in PRICES:
+            low, high = (self.cost({"input_tokens": i, "output_tokens": o}) * stocks
+                         for i, o in TYPICAL_TOKENS)
+            cost = f"about ${low:.2f} to ${high:.2f}"
+        return (f"This uses paid API credit: {stocks} stock(s) with `{self.model}`, {cost}. "
+                "The estimate is rough; your provider's bill is what counts.")
 
     def analyse(self, system: str, data: dict, schema: dict) -> tuple[dict, dict]:
         """(answer matching `schema`, {input_tokens, output_tokens, model})."""

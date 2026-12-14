@@ -35,7 +35,7 @@ Flow: Apify -> `fetching` -> `storage` -> `analysis` / `market` -> UI. Viewing c
 | `HISTORY_MAX_TWEETS_PER_HANDLE` | 300 | Backtest credit guard |
 | `BACKTEST_HORIZONS` | 7,14,30,90,180,365 | Return horizons (days) |
 | `DAILY_FETCH_GAP_MINUTES` | 3 (1-30) | Wait between handles in the daily fetch |
-| `ANTHROPIC_API_KEY`, `ANALYSIS_PROVIDER`, `ANALYSIS_MODEL` | empty, `claude`, `claude-opus-5-5` | Paid stock analysis ([07](07-stock-analysis.md)) |
+| `ANALYSIS_PROVIDER`, `ANALYSIS_MODEL`, `ANTHROPIC_API_KEY` | `claude_code`, empty, empty | Stock analysis ([07](07-stock-analysis.md)); the key only for the `claude` route |
 
 ## SQLite: `data/tracker.db` (WAL mode)
 | Table | Content |

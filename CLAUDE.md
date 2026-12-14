@@ -12,8 +12,8 @@ Specs are in `specs/` (start at `specs/README.md`).
 - Do not approve, pause or reject handles unless I ask.
 - Only `stocktracker/fetching/` may call Apify. Viewing a page must never fetch tweets.
 - Tests never use real keys or the network.
-- Never run a paid stock analysis (the Run button, or `stock_agent.agent.run` with a real
-  provider): it spends my API credit.
+- Never run a stock analysis (the Run button, or `stock_agent.agent.run` with a real
+  provider): it spends my Claude plan usage or API credit.
 
 ## Commands (Windows PowerShell)
 - App: `python -m streamlit run app.py` (port 8501, this computer only; plain

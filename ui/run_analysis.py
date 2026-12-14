@@ -1,4 +1,4 @@
-"""The paid "Run fundamental analysis" button, its cost warning and the outcome.
+"""The "Run fundamental analysis" button, its usage warning and the outcome.
 
 A model is only ever called from the dialog's Run button."""
 from __future__ import annotations
@@ -40,19 +40,14 @@ def _confirm(store, names: list[str], symbols: dict) -> None:
     paid = len(names) if again else len(names) - len(stored)
 
     if paid:
-        estimate = provider.estimate(paid)
-        cost = (f"about {money(estimate[0])} to {money(estimate[1])}" if estimate
-                else "an amount this app cannot estimate for this model")
-        st.warning(f"This uses paid API credit: {paid} stock(s) with `{provider.model}`, {cost}. "
-                   "The estimate is rough; your provider's bill is what counts.",
-                   icon=":material/paid:")
+        st.warning(plain(provider.notice(paid)), icon=":material/paid:")
     else:
         st.info("All of these are already done for the latest close: showing them costs nothing.")
 
     missing = provider.missing() if paid else None
     if missing:
         st.error(missing)
-    agreed = not paid or st.checkbox("I understand this uses paid API credit", key="analyse_agree")
+    agreed = not paid or st.checkbox(provider.agreement, key="analyse_agree")
     if not st.button("Run", type="primary", disabled=bool(missing) or not agreed, key="analyse_run"):
         return
 

@@ -1,4 +1,6 @@
-"""One stock: collect prices and figures (free), compute indicators, ask the model (paid).
+"""One stock: collect prices and figures (free), compute indicators, ask the model.
+
+The model step uses the user's Claude plan or paid API credit.
 
 Only public company data goes to the model: no tweet text, no handle names.
 """
@@ -88,7 +90,7 @@ def run(store, symbol: str, symbols: dict, provider, *, force: bool = False,
         now: datetime | None = None, price_downloader=None, info_downloader=None) -> dict:
     """Analyse one stock. status: done / cached / skipped (nothing paid) / error.
 
-    This is the only place a paid model is called."""
+    This is the only place a model is called."""
     now = now or datetime.now(timezone.utc).replace(microsecond=0)
 
     def result(status: str, message: str = "", record: dict | None = None) -> dict:
@@ -125,7 +127,7 @@ def run(store, symbol: str, symbols: dict, provider, *, force: bool = False,
 
     record = {"symbol": symbol, "created_at": now.isoformat(),
               "close_day": last_close_day(now).isoformat(), "price_date": trend.get("price_date"),
-              "provider": provider.name, "model": usage.get("model") or provider.model,
+              "provider": provider.name, "model": usage.get("model") or provider.model or "unknown",
               "rating": answer["rating"], "result": answer, "data": data,
               "input_tokens": usage["input_tokens"], "output_tokens": usage["output_tokens"],
               "cost_usd": provider.cost(usage, usage.get("model"))}

@@ -4,7 +4,7 @@ Fundamentals, 50/200-day averages and a rating with reasons, for stocks chosen o
 Code: `stocktracker/stock_agent/`, `ui/stock_analysis.py`, `ui/run_analysis.py`.
 
 ## Rules
-- A paid model is called only from the Run button, after its cost warning is confirmed.
+- A model is called only from the Run button, after its usage warning is confirmed.
   `agent.run` is the only call site. Viewing the board or the page costs nothing.
 - Only public company data is sent: no tweet text, no handle names.
 - A screening aid, not investment advice.
@@ -14,7 +14,7 @@ Code: `stocktracker/stock_agent/`, `ui/stock_analysis.py`, `ui/run_analysis.py`.
 |---|---|---|
 | Collect | 730 days of closes and company figures from Yahoo Finance | free |
 | Compute | indicators and the trend rating, by fixed rules | free |
-| Judge | one structured call: fundamental rating, reasons, strengths, risks, data gaps | paid |
+| Judge | one structured call: fundamental rating, reasons, strengths, risks, data gaps | plan usage or API credit |
 
 No figures from Yahoo means no call. A stock already analysed for the latest close is shown again
 for free, unless "Analyse again" is ticked. At most 10 stocks per run.
@@ -38,15 +38,21 @@ profit. Missing values show "n/a" (common for banks).
 ## Model
 | `.env` key | Default | Meaning |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | empty | Empty disables the paid step |
-| `ANALYSIS_PROVIDER` | `claude` | Which provider in `stock_agent/llm/` |
-| `ANALYSIS_MODEL` | `claude-opus-5-5` | Model id |
+| `ANALYSIS_PROVIDER` | `claude_code` | Route: `claude_code` or `claude` |
+| `ANALYSIS_MODEL` | empty | Model id or alias; empty uses the route's default |
+| `ANTHROPIC_API_KEY` | empty | Only for `claude` |
 
-The warning's estimate is rough (1.5k-2.5k input, 0.7k-3k output tokens per stock). The stored cost
-is computed from the tokens used and the list prices in `llm/claude.py`.
+| Route | How | Charged to | Stored cost |
+|---|---|---|---|
+| `claude_code` | `claude -p` with a JSON schema; tools, hooks, skills and MCP off | the Claude plan's usage limits | none |
+| `claude` | Claude API (default model `claude-opus-5-5`) | API credit | from tokens and list prices |
 
-**Adding a model** (local or another service): write a class with `name`, `model`, `missing()`,
-`estimate()`, `cost()` and `analyse(system, data, schema)` next to `claude.py`, list it in
+`claude_code` needs a plan sign-in (`claude auth status`): an API-key sign-in is refused so a run
+never bills an API account unnoticed. `ANTHROPIC_*` and `CLAUDE*` variables are not passed to the
+command, except `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_OAUTH_TOKEN`.
+
+**Adding a route** (Ollama next): write a class with `name`, `model`, `agreement`, `missing()`,
+`notice()`, `cost()` and `analyse(system, data, schema)` in `stock_agent/llm/`, list it in
 `llm.PROVIDERS` and set `ANALYSIS_PROVIDER`.
 
 ## Stored

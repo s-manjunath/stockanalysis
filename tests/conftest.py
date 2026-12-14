@@ -1,9 +1,10 @@
-"""Shared test guard: no real keys, no Apify, no Yahoo Finance, no paid model."""
+"""Shared test guard: no real keys, no Apify, no Yahoo Finance, no model calls."""
 import pytest
 
 from stocktracker.fetching import apify
 from stocktracker.market import prices as market_prices
 from stocktracker.stock_agent import fundamentals
+from stocktracker.stock_agent.llm import claude_code
 
 
 @pytest.fixture(autouse=True)
@@ -23,5 +24,10 @@ def no_live_keys(monkeypatch):
     def no_fundamentals(*a, **k):
         raise AssertionError("a test tried to download fundamentals from Yahoo Finance")
     monkeypatch.setattr(fundamentals, "download", no_fundamentals)
+
+    def no_claude_code(*a, **k):
+        raise AssertionError("a test tried to run the real claude command")
+    monkeypatch.setattr(claude_code, "run_cli", no_claude_code)
+    monkeypatch.setattr(claude_code, "find_cli", lambda: None)
     monkeypatch.setattr(apify, "ApifyClient", no_apify)
     monkeypatch.setattr(market_prices, "download_closes", no_yahoo)

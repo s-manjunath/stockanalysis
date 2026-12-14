@@ -1,7 +1,7 @@
 """Stock Analysis: one stock, opened from the Stock Board.
 
-Prices, averages and figures are free (Yahoo Finance). The model's verdict is paid
-and only made from the Run button."""
+Prices, averages and figures are free (Yahoo Finance). The model's verdict uses plan
+usage or credit, and is only made from the Run button."""
 from __future__ import annotations
 
 import altair as alt

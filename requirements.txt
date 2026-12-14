@@ -5,4 +5,4 @@ python-dotenv
 pytest
 apify-client>=2.0
 yfinance>=0.2.40
-anthropic>=2.19
+anthropic>=2.19        # only for ANALYSIS_PROVIDER=claude

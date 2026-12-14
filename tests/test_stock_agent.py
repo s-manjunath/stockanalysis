@@ -1,6 +1,6 @@
 """Stock analysis: indicators, the agent pipeline, the model provider and the pages.
 
-No network and no paid model: prices, figures and the model are all fakes."""
+No network and no model calls: prices, figures and the model are all fakes."""
 import json
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -9,7 +9,7 @@ import pytest
 
 from stocktracker.market.board_prices import last_close_day
 from stocktracker.stock_agent import agent, fundamentals, indicators
-from stocktracker.stock_agent.llm import claude, get_provider
+from stocktracker.stock_agent.llm import claude, claude_code, get_provider
 
 from test_onboarding import env, pages  # noqa: F401  (fixtures)
 
@@ -43,6 +43,7 @@ def info(symbol):
 
 class Model:
     name, model = "fake", "fake-1"
+    agreement = "I understand"
 
     def __init__(self, answer=ANSWER, missing=None):
         self.answer, self.why, self.calls = answer, missing, []
@@ -50,8 +51,8 @@ class Model:
     def missing(self):
         return self.why
 
-    def estimate(self, stocks):
-        return 0.01 * stocks, 0.05 * stocks
+    def notice(self, stocks):
+        return f"This uses plan usage: {stocks} stock(s)."
 
     def cost(self, usage, model=None):
         return 0.03
@@ -215,12 +216,78 @@ def test_claude_unusable_answers_raise(stop):
 
 
 def test_provider_settings(monkeypatch):
+    assert get_provider().name == "claude_code" and get_provider().model == ""
+    monkeypatch.setenv("ANALYSIS_PROVIDER", "claude")
     assert "ANTHROPIC_API_KEY" in get_provider().missing()
     monkeypatch.setenv("ANALYSIS_MODEL", "claude-haiku-5-5")
     assert get_provider().model == "claude-haiku-5-5"
     monkeypatch.setenv("ANALYSIS_PROVIDER", "other")
     with pytest.raises(ValueError):
         get_provider()
+
+
+# --- The Claude Code provider ------------------------------------------------------
+
+def cli(monkeypatch, stdout="", status=None, error=None):
+    """A fake `claude` command; returns the calls made to it."""
+    calls = []
+
+    def fake(args, stdin=""):
+        calls.append((args, stdin))
+        if error:
+            raise error
+        out = json.dumps(status) if args[1:3] == ["auth", "status"] else stdout
+        return SimpleNamespace(stdout=out, stderr="", returncode=0)
+
+    monkeypatch.setattr(claude_code, "find_cli", lambda: "claude")
+    monkeypatch.setattr(claude_code, "run_cli", fake)
+    return calls
+
+
+REPLY = {"is_error": False, "structured_output": ANSWER,
+         "usage": {"input_tokens": 2, "cache_creation_input_tokens": 1000, "output_tokens": 50},
+         "modelUsage": {"claude-sonnet-5-5": {"outputTokens": 50}}}
+
+
+def test_claude_code_runs_without_tools_and_reads_the_answer(monkeypatch):
+    calls = cli(monkeypatch, json.dumps(REPLY))
+    provider = claude_code.ClaudeCodeProvider()
+    answer, usage = provider.analyse("system", {"symbol": "X"}, agent.ANSWER_SCHEMA)
+    assert answer == ANSWER and provider.cost(usage) is None
+    assert usage == {"input_tokens": 1002, "output_tokens": 50, "model": "claude-sonnet-5-5"}
+    args, stdin = calls[0]
+    assert args[args.index("--tools") + 1] == "" and "--safe-mode" in args
+    assert "--model" not in args and json.loads(stdin) == {"symbol": "X"}
+
+
+@pytest.mark.parametrize("stdout", [
+    "not json",
+    json.dumps({"is_error": True, "result": "usage limit reached"}),
+    json.dumps({"is_error": False, "result": "no structured answer"}),
+])
+def test_claude_code_failures_raise(monkeypatch, stdout):
+    cli(monkeypatch, stdout)
+    with pytest.raises(RuntimeError):
+        claude_code.ClaudeCodeProvider("opus").analyse("s", {}, {})
+
+
+def test_claude_code_needs_a_plan_sign_in(monkeypatch):
+    assert "not found" in claude_code.ClaudeCodeProvider().missing()
+    cli(monkeypatch, status={"loggedIn": True, "authMethod": "claude.ai"})
+    assert claude_code.ClaudeCodeProvider().missing() is None
+    cli(monkeypatch, status={"loggedIn": True, "authMethod": "api_key"})
+    assert "not signed in with a Claude plan" in claude_code.ClaudeCodeProvider().missing()
+    cli(monkeypatch, status={"loggedIn": False})
+    assert claude_code.ClaudeCodeProvider().missing()
+
+
+def test_claude_code_gets_no_api_key(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "secret")
+    monkeypatch.setenv("CLAUDE_CODE_SIMPLE", "1")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "x")
+    env = claude_code._environment()
+    assert "ANTHROPIC_API_KEY" not in env and "CLAUDE_CODE_SIMPLE" not in env
+    assert env["CLAUDE_CONFIG_DIR"] == "x"
 
 
 # --- Pages ------------------------------------------------------------------------
@@ -260,12 +327,12 @@ def test_unknown_symbol_asks_for_a_stock(analysis_page):
     assert not at.exception and not at.subheader
 
 
-def test_run_needs_a_key_and_a_confirmation(analysis_page):
+def test_run_needs_claude_code_and_a_confirmation(analysis_page):
     open_stock, db = analysis_page
     at = open_stock()
     at.button(key="analyse_open").click().run()
-    assert any("paid API credit" in w.value for w in at.warning)
-    assert any("ANTHROPIC_API_KEY" in e.value for e in at.error)
+    assert any("usage limits" in w.value for w in at.warning)
+    assert any("`claude` command was not found" in e.value for e in at.error)
     assert at.button(key="analyse_run").disabled
     assert db.latest_analysis("RELIANCE") is None
 

@@ -1,5 +1,5 @@
 """Stock Board: stocks mentioned by approved handles. Never fetches tweets (no Apify);
-it does download missing closing prices from Yahoo Finance. The paid analysis of
+it does download missing closing prices from Yahoo Finance. The model analysis of
 ticked stocks runs only after its warning is confirmed."""
 from __future__ import annotations
 
