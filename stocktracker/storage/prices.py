@@ -47,3 +47,17 @@ class PriceStore:
                 f"INSERT OR REPLACE INTO board_stocks(source, {', '.join(cols)}) "
                 f"VALUES({', '.join('?' * (len(cols) + 1))})",
                 [(self.source, *(r.get(c) for c in cols)) for r in rows])
+
+    # Not per source: a Master Board stock belongs to both sources.
+    def master_stocks(self) -> dict[str, dict]:
+        with self._tx() as conn:
+            return {r["symbol"]: dict(r) for r in conn.execute(
+                "SELECT * FROM master_stocks ORDER BY became_common_at, symbol")}
+
+    def save_master_stocks(self, rows: Iterable[dict]) -> None:
+        cols = ("symbol", "became_common_at", "entry_price", "entry_price_date", "recorded_at",
+                "handles_then", "channels_then", "rank_then")
+        with self._tx() as conn:
+            conn.executemany(
+                f"INSERT OR REPLACE INTO master_stocks({', '.join(cols)}) "
+                f"VALUES({', '.join('?' * len(cols))})", [tuple(r.get(c) for c in cols) for r in rows])

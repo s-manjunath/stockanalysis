@@ -83,6 +83,9 @@ price_key = (board_prices.last_close_day(), x_store.tweets_version(), store.yt_v
 if refresh or st.session_state.get("master_price_key") != price_key:
     with st.spinner("Saving closing prices from Yahoo Finance..."):
         reports = [board_prices.update(x_store, source.handles_path), board.update_prices(store)]
+        # The history: stocks new to the board are recorded with their entry price.
+        reports.append(master.record(x_store, source.handles_path, store, symbols, ranked=ranked))
+        master.settle(store)
     st.session_state["master_price_error"] = next((r["error"] for r in reports if r["error"]), None)
     st.session_state["master_price_key"] = price_key
 if error := st.session_state["master_price_error"]:

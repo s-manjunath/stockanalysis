@@ -266,7 +266,8 @@ def test_sqlite_round_trip(tmp_path, sample_posts):
     assert {k: v for k, v in db.counts().items() if not k.startswith("yt_")} == {"handles": 1, "tweets": 1, "comment_ids": 0, "fetch_runs": 2,
                            "prices": 0,
                            "bt_tweets": 0, "bt_comment_ids": 0, "bt_fetch_runs": 0,
-                           "handle_decisions": 0, "board_stocks": 0, "stock_analysis": 0}
+                           "handle_decisions": 0, "board_stocks": 0, "master_stocks": 0,
+                           "stock_analysis": 0}
 
 
 def test_handles_table_mirrors_handles_md(env, sample_posts):

@@ -8,6 +8,7 @@
   meta             key/value: data version and timestamps
   prices           daily NSE closes, price_fetches: what was downloaded
   board_stocks     Stock Board stocks and the prices they started at
+  master_stocks    Master Board history: when each stock became common, entry price
   stock_analysis   saved analyses: the figures sent, the answer, tokens and cost
   bt_tweets, bt_comment_ids, bt_coverage, bt_fetch_runs
                    analysis tweets, fetched separately (store.backtest())

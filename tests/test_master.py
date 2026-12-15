@@ -111,3 +111,78 @@ def test_page_lists_a_stock_both_sources_named(tmp_path, monkeypatch):
     assert not at.exception, [e.value for e in at.exception]
     assert [m.value for m in at.metric][:1] == ["1"] and len(at.dataframe) == 1
     assert at.dataframe[0].value["Symbol"].tolist()[0].endswith("#BEL")
+
+
+# --- history -----------------------------------------------------------------------
+def history_project(tmp_path):
+    """BEL: tweeted 9 days ago, in a video 2 days ago -> common since 2 days ago."""
+    from datetime import datetime, timedelta, timezone
+    from stocktracker.youtube import analyse, fetch
+    from tests.test_youtube import FakeModel, FakeYouTube, SYMBOLS, video
+    now = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+    db = storage.get_storage(tmp_path)
+    handles = tmp_path / "handles.md"
+    handles.write_text("- A\n", encoding="utf-8")
+    (tmp_path / "youtube.md").write_text("- https://www.youtube.com/@Groww\n", encoding="utf-8")
+    x = db.for_source("x")
+    x.sync_handles(["A"])
+    x.set_status("A", "approved")
+    x.save_tweets([{"id": "1", "handle": "A", "text": "$BEL buy", "source": "apify", "kind": "post",
+                    "thread_id": "1", "created_at": (now - timedelta(days=9)).isoformat(),
+                    "url": "u"}], [], {})
+    clip = {**video("a", days=2)}
+    fetch.run_fetch(7, store=db, client=FakeYouTube([clip]), path=tmp_path / "youtube.md",
+                    now=now, pause=lambda s: None)
+    analyse.run(db, "a", SYMBOLS, FakeModel())
+    return db, x, handles, SYMBOLS, now
+
+
+def yahoo(symbols, start, end):
+    return {s: {"2026-12-11": 100.0, "2026-12-12": 101.0, "2026-12-14": 110.0} for s in symbols}
+
+
+def test_a_stock_is_recorded_from_the_day_it_became_common(tmp_path, monkeypatch):
+    from stocktracker import sources
+    db, x, handles, symbols, now = history_project(tmp_path)
+    monkeypatch.setattr(config, "HANDLES_PATH", handles)
+    report = master.record(x, handles, db, symbols, now, downloader=yahoo)
+    assert report["added"] == 1
+    row = db.master_stocks()["BEL"]
+    assert row["became_common_at"].startswith("2026-12-12")  # the video, not the earlier tweet
+    assert (row["entry_price"], row["entry_price_date"]) == (101.0, "2026-12-12")
+    assert (row["handles_then"], row["channels_then"]) == (1, 1)
+
+    again = master.record(x, handles, db, symbols, now, downloader=yahoo)
+    assert again["added"] == 0 and len(db.master_stocks()) == 1  # recorded once
+    assert db.board_stocks() == {}  # the per-source tables are not touched
+
+
+def test_performance_is_read_from_stored_prices(tmp_path):
+    db, x, handles, symbols, now = history_project(tmp_path)
+    master.record(x, handles, db, symbols, now, downloader=yahoo)
+    [row] = master.performance(db, {"BEL"}, now)
+    assert row["entry_price"] == 101.0 and row["latest"] == 110.0
+    assert round(row["since_entry"], 2) == round(9 / 101 * 100, 2) and row["on_board"] is True
+    assert (row["after_7d"], row["after_30d"], row["after_90d"]) == (None, None, None)  # too soon
+    assert master.performance(db, set(), now)[0]["on_board"] is False
+
+
+def test_entry_price_is_filled_once_the_session_has_closed(tmp_path):
+    db, x, handles, symbols, now = history_project(tmp_path)
+    master.record(x, handles, db, symbols, now, downloader=lambda s, a, b: {k: {} for k in s})
+    assert db.master_stocks()["BEL"]["entry_price"] is None
+    db.save_prices("BEL", {"2026-12-12": 101.0}, "2026-12-01", "2026-12-14")
+    assert master.settle(db, now) == 1
+    assert db.master_stocks()["BEL"]["entry_price"] == 101.0
+
+
+def test_history_page_says_nothing_is_recorded_yet(tmp_path, monkeypatch):
+    storage.get_storage(tmp_path)
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "SYMBOLS_PATH", tmp_path / "nse_symbols.json")
+    (tmp_path / "nse_symbols.json").write_text("{}", encoding="utf-8")
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
+    at.switch_page("ui/master_history.py")
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert "Nothing recorded yet" in at.info[0].value

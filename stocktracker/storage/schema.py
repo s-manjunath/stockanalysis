@@ -76,6 +76,18 @@ CREATE TABLE IF NOT EXISTS board_stocks (
     added_price_date   TEXT,
     PRIMARY KEY (source, symbol)
 );
+-- Master Board history: each stock the first time X and YouTube both named it.
+-- Performance is not stored; it is read from `prices` when viewed.
+CREATE TABLE IF NOT EXISTS master_stocks (
+    symbol            TEXT PRIMARY KEY,
+    became_common_at  TEXT NOT NULL,   -- the later of its first X mention and first video
+    entry_price       REAL,            -- close that day, or the next session
+    entry_price_date  TEXT,
+    recorded_at       TEXT NOT NULL,   -- when the app first noticed it
+    handles_then      INTEGER NOT NULL,  -- unique X handles that had named it by then
+    channels_then     INTEGER NOT NULL,  -- unique channels
+    rank_then         INTEGER            -- Master Board rank (30 days) when recorded
+);
 CREATE TABLE IF NOT EXISTS price_fetches (
     symbol      TEXT PRIMARY KEY,
     start       TEXT,               -- first day requested
@@ -228,7 +240,7 @@ POST_COLUMNS = ("id", "text", "created_at", "url", "source", "kind", "thread_id"
                 "in_reply_to_id", "parent_missing")
 
 TABLES = ("handles", "tweets", "comment_ids", "fetch_runs", "prices",
-          "bt_tweets", "bt_comment_ids", "bt_fetch_runs", "handle_decisions", "board_stocks",
+          "bt_tweets", "bt_comment_ids", "bt_fetch_runs", "handle_decisions", "board_stocks", "master_stocks",
           "stock_analysis",
           "yt_channels", "yt_videos", "yt_transcripts", "yt_analyses", "yt_points",
           "yt_stock_calls", "yt_fetch_runs")
