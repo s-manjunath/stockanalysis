@@ -53,9 +53,9 @@ class ClaudeCodeProvider:
                     "in a terminal.")
         return None
 
-    def notice(self, stocks: int) -> str:
+    def notice(self, count: int, unit: str = "stock", tokens: tuple | None = None) -> str:
         model = f"`{self.model}`" if self.model else "Claude Code's default model"
-        return (f"This runs {stocks} stock(s) through Claude Code with {model}. It uses your "
+        return (f"This runs {count} {unit}(s) through Claude Code with {model}. It uses your "
                 "Claude plan's usage limits; no API credit is charged.")
 
     def cost(self, usage: dict, model: str | None = None) -> float | None:

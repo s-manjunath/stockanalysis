@@ -263,7 +263,7 @@ def test_sqlite_round_trip(tmp_path, sample_posts):
     db.append_run({"started_at": "b"})
     assert [(r["started_at"], r["run_id"]) for r in db.list_runs()] == [("a", 1), ("b", 2)]
     assert db.save_raw([{"id": "r"}], "_h").startswith("apify_raw_") and db.load_raw() == [{"id": "r"}]
-    assert db.counts() == {"handles": 1, "tweets": 1, "comment_ids": 0, "fetch_runs": 2,
+    assert {k: v for k, v in db.counts().items() if not k.startswith("yt_")} == {"handles": 1, "tweets": 1, "comment_ids": 0, "fetch_runs": 2,
                            "prices": 0,
                            "bt_tweets": 0, "bt_comment_ids": 0, "bt_fetch_runs": 0,
                            "handle_decisions": 0, "board_stocks": 0, "stock_analysis": 0}

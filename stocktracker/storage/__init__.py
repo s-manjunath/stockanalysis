@@ -11,6 +11,7 @@
   stock_analysis   saved analyses: the figures sent, the answer, tokens and cost
   bt_tweets, bt_comment_ids, bt_coverage, bt_fetch_runs
                    analysis tweets, fetched separately (store.backtest())
+  yt_*             YouTube channels, videos, captions, analyses and fetch log
   + data/raw/, data/raw/backtest/   raw Apify output of the last 7 days
 
     python -m stocktracker.storage      # table counts
@@ -27,11 +28,13 @@ from stocktracker.storage.prices import PriceStore
 from stocktracker.storage.raw import RawStore
 from stocktracker.storage.schema import DEFAULT_SOURCE, STATUSES
 from stocktracker.storage.tweets import TweetStore
+from stocktracker.storage.youtube import YouTubeStore
 
 DB_FILE = "tracker.db"
 
 
-class SqliteStorage(HandleStore, TweetStore, PriceStore, AnalysisStore, RawStore, BaseStore):
+class SqliteStorage(HandleStore, TweetStore, PriceStore, AnalysisStore, YouTubeStore, RawStore,
+                    BaseStore):
     """`scope` picks which set of tweet tables the tweet / coverage / run-log methods
     use: "dashboard" (tweets, ...) or "backtest" (bt_tweets, ...). Handles and
     prices are shared. store.backtest() gives the backtest view.

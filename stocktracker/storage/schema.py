@@ -135,6 +135,93 @@ CREATE TABLE IF NOT EXISTS bt_fetch_runs (
     error       TEXT,
     report      TEXT NOT NULL
 );
+-- YouTube: channels from youtube.md, their videos, captions and model analyses.
+CREATE TABLE IF NOT EXISTS yt_channels (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    handle          TEXT NOT NULL UNIQUE COLLATE NOCASE,  -- "@name" or "channel/UC..."
+    channel_id      TEXT,                                 -- YouTube's UC... id
+    title           TEXT,
+    url             TEXT NOT NULL,
+    active          INTEGER NOT NULL DEFAULT 1,           -- 0 once removed from youtube.md
+    added_at        TEXT NOT NULL,
+    removed_at      TEXT,
+    last_fetched_at TEXT
+);
+CREATE TABLE IF NOT EXISTS yt_videos (
+    video_id          TEXT PRIMARY KEY,
+    channel_ref       INTEGER NOT NULL REFERENCES yt_channels(id),
+    title             TEXT NOT NULL,
+    url               TEXT NOT NULL,
+    description       TEXT,
+    published_at      TEXT NOT NULL,        -- ISO, UTC
+    duration_seconds  INTEGER,
+    kind              TEXT NOT NULL,        -- video / live (a finished stream)
+    transcript_status TEXT NOT NULL,        -- ok / no_captions / unsupported_language / too_long / error
+    transcript_note   TEXT,
+    fetched_at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS yt_videos_published ON yt_videos(published_at);
+CREATE TABLE IF NOT EXISTS yt_transcripts (
+    video_id     TEXT PRIMARY KEY REFERENCES yt_videos(video_id),
+    language     TEXT NOT NULL,             -- en / hi
+    caption_kind TEXT NOT NULL,             -- manual / auto
+    segments     TEXT NOT NULL,             -- JSON [[start_seconds, text], ...]
+    fetched_at   TEXT NOT NULL
+);
+-- Every analysis run is kept; the latest one per video is shown.
+CREATE TABLE IF NOT EXISTS yt_analyses (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    video_id         TEXT NOT NULL REFERENCES yt_videos(video_id),
+    created_at       TEXT NOT NULL,
+    primary_category TEXT NOT NULL,
+    categories       TEXT NOT NULL,         -- JSON list
+    summary          TEXT NOT NULL,
+    result           TEXT NOT NULL,         -- the model's answer (JSON)
+    provider         TEXT NOT NULL,
+    model            TEXT NOT NULL,
+    prompt_version   TEXT NOT NULL,
+    input_tokens     INTEGER,
+    output_tokens    INTEGER,
+    cost_usd         REAL
+);
+CREATE INDEX IF NOT EXISTS yt_analyses_video ON yt_analyses(video_id, id);
+CREATE TABLE IF NOT EXISTS yt_points (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    analysis_id   INTEGER NOT NULL REFERENCES yt_analyses(id),
+    position      INTEGER NOT NULL,
+    category      TEXT NOT NULL,
+    text          TEXT NOT NULL,
+    start_seconds INTEGER
+);
+CREATE INDEX IF NOT EXISTS yt_points_analysis ON yt_points(analysis_id);
+CREATE TABLE IF NOT EXISTS yt_stock_calls (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    analysis_id   INTEGER NOT NULL REFERENCES yt_analyses(id),
+    video_id      TEXT NOT NULL REFERENCES yt_videos(video_id),
+    symbol        TEXT,                     -- NSE symbol; NULL when not matched
+    name_as_said  TEXT NOT NULL,
+    category      TEXT NOT NULL,
+    action        TEXT NOT NULL,
+    horizon       TEXT NOT NULL,
+    entry         TEXT,                     -- levels as spoken
+    target        TEXT,
+    stop_loss     TEXT,
+    reason        TEXT,
+    quote         TEXT,
+    start_seconds INTEGER
+);
+CREATE INDEX IF NOT EXISTS yt_stock_calls_analysis ON yt_stock_calls(analysis_id);
+CREATE TABLE IF NOT EXISTS yt_fetch_runs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at  TEXT,
+    finished_at TEXT,
+    days        INTEGER,
+    new_videos  INTEGER,
+    transcripts INTEGER,
+    errors      INTEGER,
+    error       TEXT,
+    report      TEXT NOT NULL
+);
 """
 
 POST_COLUMNS = ("id", "text", "created_at", "url", "source", "kind", "thread_id",
@@ -142,7 +229,9 @@ POST_COLUMNS = ("id", "text", "created_at", "url", "source", "kind", "thread_id"
 
 TABLES = ("handles", "tweets", "comment_ids", "fetch_runs", "prices",
           "bt_tweets", "bt_comment_ids", "bt_fetch_runs", "handle_decisions", "board_stocks",
-          "stock_analysis")
+          "stock_analysis",
+          "yt_channels", "yt_videos", "yt_transcripts", "yt_analyses", "yt_points",
+          "yt_stock_calls", "yt_fetch_runs")
 
 SCOPES = {
     # scope: (tweets table, comment ids table, fetch-run table, meta key prefix, raw folder)

@@ -154,7 +154,9 @@ if not config.SYMBOLS_PATH.exists():
 
 symbols = load_symbols()
 symbol = st.query_params.get("symbol", "").strip().upper()
-st.page_link("ui/stock_board.py", label="Back to Stock Board", icon=":material/arrow_back:")
+back = (("ui/youtube_board.py", "Back to YouTube Board")
+        if st.query_params.get("from") == "youtube" else ("ui/stock_board.py", "Back to Stock Board"))
+st.page_link(back[0], label=back[1], icon=":material/arrow_back:")
 if symbol not in symbols:
     common.header("Stock Analysis", "Open a stock from the Stock Board: click its company name.")
     st.stop()

@@ -15,18 +15,22 @@ from stocktracker.fetching import apify
 from stocktracker.fetching import fetcher
 from stocktracker.handles import sync_handles
 
-from ui import common, daily_fetch, history_fetch
+from ui import common, daily_fetch, history_fetch, youtube_fetch
 
 source, store = common.page_context()
 bt_store = store.backtest()
 common.header("Data Procurement",
-              "Nothing is fetched until you click a fetch button, and every fetch spends Apify credits.")
-if fetcher.token_configured():
-    st.caption(f"Apify token found · Actor `{apify.actor_id()}`")
+              "Nothing is fetched until you click a fetch button. Tweet fetches spend Apify "
+              "credits; YouTube fetches are free.")
 
-VIEWS = ["Stock Board tweets", "Analysis history"]
+VIEWS = ["Stock Board tweets", "Analysis history", "YouTube"]
 view = st.segmented_control("Fetch", VIEWS, default=VIEWS[0], required=True,
                             key="procurement_view", label_visibility="collapsed")
+if view == VIEWS[2]:
+    youtube_fetch.render(store)
+    st.stop()
+if fetcher.token_configured():
+    st.caption(f"Apify token found · Actor `{apify.actor_id()}`")
 
 if view == VIEWS[1]:
     sync_handles(store, source.handles_path)

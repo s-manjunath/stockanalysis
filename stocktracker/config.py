@@ -14,6 +14,7 @@ load_dotenv(BASE_DIR / ".env")
 DATA_DIR = BASE_DIR / "data"
 HANDLES_PATH = BASE_DIR / "handles.md"
 SYMBOLS_PATH = DATA_DIR / "nse_symbols.json"
+YOUTUBE_PATH = BASE_DIR / "youtube.md"
 
 IST = ZoneInfo("Asia/Kolkata")
 DEFAULT_DAYS = 7
@@ -23,6 +24,24 @@ def default_lookback_days() -> int:
     """DEFAULT_LOOKBACK_DAYS from .env, falling back to 7."""
     try:
         value = int(os.getenv("DEFAULT_LOOKBACK_DAYS", DEFAULT_DAYS))
+        return value if value >= 1 else DEFAULT_DAYS
+    except ValueError:
+        return DEFAULT_DAYS
+
+
+def youtube_pause_scale() -> float:
+    """YOUTUBE_PAUSE_SCALE from .env: multiplies the pauses between YouTube requests.
+    Default 1; never below 0.25, so a typo cannot remove the pauses."""
+    try:
+        return max(float(os.getenv("YOUTUBE_PAUSE_SCALE", 1)), 0.25)
+    except ValueError:
+        return 1.0
+
+
+def youtube_lookback_days() -> int:
+    """YOUTUBE_LOOKBACK_DAYS from .env, falling back to 7."""
+    try:
+        value = int(os.getenv("YOUTUBE_LOOKBACK_DAYS", DEFAULT_DAYS))
         return value if value >= 1 else DEFAULT_DAYS
     except ValueError:
         return DEFAULT_DAYS
