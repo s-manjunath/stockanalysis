@@ -20,4 +20,3 @@ Raise when: a fetch is blocked, captions are often missing or wrong, or charts m
 - Adding a single video link.
 - Shorts.
 - Back-testing channels like X handles (`action` and `horizon` are already stored).
-- Combining the YouTube and X boards.

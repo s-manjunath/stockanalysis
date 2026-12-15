@@ -1,6 +1,6 @@
 # YouTube
 
-Recent videos of chosen channels: what was said, classified and summarised, and the stocks ranked on their own board. There is no approval step. Nothing is shared with the X data except the price tables.
+Recent videos of chosen channels: what was said, classified and summarised, and the stocks ranked on their own board. There is no approval step. Nothing is shared with the X data except the price tables; the Master Board only reads both boards.
 
 ```
 youtube.md -> Fetch (yt-dlp, free): new videos + captions

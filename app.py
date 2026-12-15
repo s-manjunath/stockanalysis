@@ -3,7 +3,8 @@
 Run:  streamlit run app.py
 
 Menu:
-  Ideas    Stock Board        stocks mentioned by approved handles (never fetches)
+  Ideas    Master Board       stocks both X handles and YouTube channels looked at
+           Stock Board        stocks mentioned by approved handles (never fetches)
            YouTube Board      stocks looked at in the tracked channels' videos
            Stock Analysis     one stock, opened from the board (not in the menu)
   Sources  XSource Analysis   onboard, review and approve handles; performance
@@ -35,7 +36,8 @@ def page(path: str, title: str, icon: str, **kw):
 
 
 st.navigation({
-    "Ideas": [page("ui/stock_board.py", "Stock Board", "leaderboard", default=True),
+    "Ideas": [page("ui/master_board.py", "Master Board", "hub", default=True),
+              page("ui/stock_board.py", "Stock Board", "leaderboard"),
               page("ui/youtube_board.py", "YouTube Board", "smart_display"),
               # Opened from a stock on the board, so it is not in the menu.
               page("ui/stock_analysis.py", "Stock Analysis", "analytics", visibility="hidden")],
