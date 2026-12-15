@@ -48,13 +48,14 @@ class ClaudeProvider:
             return None
         return (usage["input_tokens"] * price[0] + usage["output_tokens"] * price[1]) / 1e6
 
-    def notice(self, stocks: int) -> str:
+    def notice(self, count: int, unit: str = "stock", tokens: tuple | None = None) -> str:
+        """`tokens`: typical (input, output) per item, low and high."""
         cost = "an amount this app cannot estimate for this model"
         if self.model in PRICES:
-            low, high = (self.cost({"input_tokens": i, "output_tokens": o}) * stocks
-                         for i, o in TYPICAL_TOKENS)
+            low, high = (self.cost({"input_tokens": i, "output_tokens": o}) * count
+                         for i, o in tokens or TYPICAL_TOKENS)
             cost = f"about ${low:.2f} to ${high:.2f}"
-        return (f"This uses paid API credit: {stocks} stock(s) with `{self.model}`, {cost}. "
+        return (f"This uses paid API credit: {count} {unit}(s) with `{self.model}`, {cost}. "
                 "The estimate is rough; your provider's bill is what counts.")
 
     def analyse(self, system: str, data: dict, schema: dict) -> tuple[dict, dict]:

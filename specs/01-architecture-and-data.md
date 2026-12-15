@@ -31,6 +31,8 @@ Flow: Apify -> `fetching` -> `storage` -> `analysis` / `market` -> UI. Viewing c
 | `APIFY_FETCH_THREAD_PARENTS` | on | Look up missing thread parts (not listed in `.env.example`) |
 | `DEFAULT_LOOKBACK_DAYS` | 7 | Stock Board and fetch default |
 | `EVAL_HORIZON_DAYS`, `EVAL_MIN_CALLS`, `EVAL_MIN_WIN_RATE`, `EVAL_MIN_AVG_RETURN` | 30, 30, 50, 0 | Approval hint |
+| `YOUTUBE_LOOKBACK_DAYS` | 7 | YouTube fetch and board default ([08](08-youtube.md)) |
+| `YOUTUBE_PAUSE_SCALE` | 1 (min 0.25) | Multiplies the pauses between YouTube requests and channels |
 | `HISTORY_LOOKBACK_DAYS` | 365 | Backtest fetch depth |
 | `HISTORY_MAX_TWEETS_PER_HANDLE` | 300 | Backtest credit guard |
 | `BACKTEST_HORIZONS` | 7,14,30,90,180,365 | Return horizons (days) |
@@ -48,6 +50,7 @@ Flow: Apify -> `fetching` -> `storage` -> `analysis` / `market` -> UI. Viewing c
 | `board_stocks` | Each board stock's first-mention and when-added date and price |
 | `stock_analysis` | Saved analyses: figures sent, answer, model, tokens, cost |
 | `meta` | Data version and timestamps |
+| `yt_*` | YouTube channels, videos, captions, analyses ([08](08-youtube.md)) |
 
 - `store.backtest()` returns the backtest view; handles and prices are shared.
 - `save_tweets` replaces the whole set for its scope; callers pass the full set.

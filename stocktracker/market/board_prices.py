@@ -77,10 +77,19 @@ def update(store, handles_path, symbols_path=None, now: datetime | None = None,
            downloader: Callable | None = None) -> dict:
     """Download missing closes and record the board's stocks. Safe to call often."""
     now = now or datetime.now(timezone.utc).replace(microsecond=0)
-    report = {"added": 0, "downloaded": 0, "error": None}
     handles = store.approved_handles(sync_handles(store, handles_path))
     symbols = load_symbols(symbols_path or config.SYMBOLS_PATH)
-    mentions = first_mentions(store, handles, symbols, now)
+    return record(store, first_mentions(store, handles, symbols, now), now, downloader)
+
+
+def record(store, mentions: dict[str, str], now: datetime | None = None,
+           downloader: Callable | None = None) -> dict:
+    """Track a board's stocks: `mentions` is symbol -> time of the earliest mention.
+
+    Rows go to board_stocks under the store's source."""
+    now = now or datetime.now(timezone.utc).replace(microsecond=0)
+    report = {"added": 0, "downloaded": 0, "error": None}
+    mentions = dict(mentions)
     known = store.board_stocks()
     for symbol, row in known.items():  # keep the earliest mention ever seen
         seen = mentions.get(symbol)

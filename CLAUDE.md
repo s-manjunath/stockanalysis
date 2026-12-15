@@ -2,6 +2,7 @@
 
 Streamlit app that ranks NSE stocks mentioned by chosen X handles, and back-tests
 each handle's mentions, to shortlist swing-trade and long-term ideas.
+It also ranks stocks discussed in chosen YouTube channels' videos (`youtube.md`).
 Specs are in `specs/` (start at `specs/README.md`).
 
 ## Rules
@@ -14,19 +15,24 @@ Specs are in `specs/` (start at `specs/README.md`).
 - Tests never use real keys or the network.
 - Never run a stock analysis (the Run button, or `stock_agent.agent.run` with a real
   provider): it spends my Claude plan usage or API credit.
+- Never run a video analysis (an Analyse button's Run, or `youtube.analyse.run` / `run_many`
+  with a real provider) for the same reason.
+- When a request touches something set aside in `specs/09-later.md` (other ways to get
+  YouTube content, more languages, Shorts, back-testing channels...), remind me of it.
 
 ## Commands (Windows PowerShell)
 - App: `python -m streamlit run app.py` (port 8501, this computer only; plain
   `streamlit` is not on PATH in every shell)
 - Tests: `python -m pytest -q`
 - What is stored: `python -m stocktracker.fetching.fetcher status`
+- YouTube (free): `python -m stocktracker.youtube.fetch status`, or `fetch [--dry-run]`
 - Symbols, cap and industry: `python -m stocktracker.setup_symbols --classify`
 - If `git` is not found, it is `D:\Softwares\Git\cmd\git.exe`.
 - Back up the database (copying `tracker.db` alone can miss recent writes):
   `python -c "import sqlite3, time; s = sqlite3.connect('data/tracker.db'); d = sqlite3.connect('data/backups/tracker_' + time.strftime('%Y%m%d_%H%M%S') + '.db'); s.backup(d); d.close(); s.close()"`
 
 ## Layout
-- `stocktracker/`: `storage/` (all persisted data), `fetching/`, `market/`, `analysis/`, `stock_agent/`
+- `stocktracker/`: `storage/` (all persisted data), `fetching/`, `market/`, `analysis/`, `stock_agent/`, `youtube/`
 - `ui/`: Streamlit pages. `tests/`: tests. `data/`: database, symbol list, raw responses
 
 ## Traps
