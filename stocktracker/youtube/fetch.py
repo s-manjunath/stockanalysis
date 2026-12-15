@@ -24,6 +24,7 @@ from stocktracker.youtube.channels import sync_channels
 TABS = ("videos", "streams")  # Shorts are their own tab and are not fetched
 SCAN_LIMIT = 40               # newest entries looked at per tab
 OLDER_TO_STOP = 3             # this many older videos in a row end a tab
+MEMBERS_ONLY_STOP = 3         # this many members-only videos in a row end the channel
 # Random waits (seconds) so YouTube does not see a steady rhythm of requests and block us.
 # YOUTUBE_PAUSE_SCALE in .env multiplies both.
 REQUEST_PAUSE = (3.0, 6.0)    # after every request to YouTube
@@ -74,9 +75,9 @@ def _fetch_channel(channel: dict, store, client, cutoff: datetime, result: dict,
         store.yt_update_channel(channel["id"], channel_id=listing["channel_id"],
                                 title=listing["title"])
         name = listing["title"] or name
-        older = 0
+        older = members = 0
         for video_id in listing["ids"]:
-            if older >= OLDER_TO_STOP or stop.is_set():
+            if older >= OLDER_TO_STOP or members >= MEMBERS_ONLY_STOP or stop.is_set():
                 break
             stored = known.get(video_id)
             if stored:
@@ -94,14 +95,20 @@ def _fetch_channel(channel: dict, store, client, cutoff: datetime, result: dict,
                 if config.parse_dt(video["published_at"]) < cutoff:
                     older += 1
                     continue
-                older = 0
+                older = members = 0
                 status, note, transcript = _transcript(client, video)
                 if video["track"]:  # the captions were a request of their own
                     _wait(pause, REQUEST_PAUSE)
             except source.BlockedError:
                 raise
             except source.YouTubeError as exc:  # premiere, members only, removed...
+                _wait(pause, REQUEST_PAUSE)  # the failed request was one too
+                if source.is_members_only(exc):  # nothing to read, and nothing to fix
+                    members += 1
+                    say(f"{name}: {video_id} is members-only")
+                    continue
                 result["errors"] += 1
+                result["note"] = result["note"] or f"A video was skipped: {exc}"
                 say(f"{name}: skipped {video_id}: {exc}")
                 continue
             store.yt_save_video({**video, "channel_ref": channel["id"],
@@ -113,6 +120,10 @@ def _fetch_channel(channel: dict, store, client, cutoff: datetime, result: dict,
         else:
             if len(listing["ids"]) >= SCAN_LIMIT and older < OLDER_TO_STOP:
                 result["note"] = f"Only the newest {SCAN_LIMIT} {tab} were looked at."
+        if members >= MEMBERS_ONLY_STOP:
+            result["note"] = ("Its newest videos are members-only, so there is nothing to read. "
+                              "Remove it from youtube.md if it never posts public videos.")
+            return
 
 
 def plan(store=None, channels: list[str] | None = None, path=None) -> list[dict]:

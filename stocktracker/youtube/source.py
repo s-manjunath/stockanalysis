@@ -69,6 +69,12 @@ def _fail(exc: Exception) -> YouTubeError:
     return kind(text)
 
 
+def is_members_only(exc: Exception) -> bool:
+    """True when YouTube says the video is for channel members."""
+    text = str(exc).lower()
+    return "members-only" in text or "join this channel" in text
+
+
 def pick_track(info: dict) -> tuple[str, str, list] | None:
     """(language, manual/auto, formats) of the captions to read, or None.
 

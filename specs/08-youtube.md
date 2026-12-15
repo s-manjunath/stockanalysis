@@ -24,6 +24,7 @@ youtube.md -> Fetch (yt-dlp, free): new videos + captions
 - Captions: the creator's own English or Hindi, else YouTube's captions in the spoken language. Auto-translated captions are never used. No video or audio is downloaded.
 - A stored video with captions is not asked for again. One without (`no_captions`, `error`) is retried while still inside the window.
 - Random pauses so YouTube does not block this computer: 3-6 s after every request (channel listing, video, captions) and 20-40 s before each channel after the first. `YOUTUBE_PAUSE_SCALE` multiplies both (default 1, minimum 0.25). **Stop** ends a pause at once. A full first fetch of 10 channels takes about 12-15 minutes.
+- Members-only videos have nothing to read: they are not counted as errors, and a channel ends after 3 in a row with a note saying so. A failed request is followed by a pause like any other.
 - A YouTube rate limit or bot check stops the whole fetch; wait about an hour before trying again.
 - Commands:
 

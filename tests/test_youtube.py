@@ -332,6 +332,32 @@ def test_pause_scale_from_the_environment(project, monkeypatch):
         assert config.youtube_pause_scale() == expected
 
 
+def test_members_only_videos_end_the_channel_without_errors(project):
+    members = source.YouTubeError("[youtube] x: Join this channel to get access to members-only "
+                                  "content like this video")
+    vids = [{**video(f"m{i}"), "error": members} for i in range(6)]
+    client = FakeYouTube(vids)
+    report, seen = paced(project, client)
+    assert client.asked == ["m0", "m1", "m2"]  # stopped after three
+    assert report["errors"] == 0 and "members-only" in report["channels"][0]["note"]
+    assert len(seen) == 1 + 3  # the listing, then one pause per failed request
+
+
+def test_a_public_video_resets_the_members_only_count(project):
+    members = source.YouTubeError("Join this channel to get access to members-only content")
+    vids = [{**video("m0"), "error": members}, {**video("m1"), "error": members},
+            video("ok"), {**video("m2"), "error": members}, {**video("m3"), "error": members}]
+    client = FakeYouTube(vids)
+    report, _ = paced(project, client)
+    assert client.asked == ["m0", "m1", "ok", "m2", "m3"] and report["new_videos"] == 1
+
+
+def test_other_errors_are_counted_and_explained(project):
+    client = FakeYouTube([{**video("x"), "error": source.YouTubeError("Video unavailable")}])
+    report, _ = paced(project, client)
+    assert report["errors"] == 1 and "Video unavailable" in report["channels"][0]["note"]
+
+
 def test_a_block_says_to_wait(project):
     blocked = video("a", track=("hi", "auto", []))
     client = FakeYouTube([blocked], captions=[source.BlockedError("429")])
