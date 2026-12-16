@@ -7,7 +7,7 @@ Specs are in `specs/` (start at `specs/README.md`).
 
 ## Rules
 - Never run a tweet fetch (button, or `fetcher fetch` / `backtest` /
-  `rebuild --fill-threads`): it spends my Apify credits. `status` and `--dry-run` are free.
+  `rebuild --fill-threads` / `scheduler run`): it spends my Apify credits. `status` and `--dry-run` are free.
 - Never print or copy values from `.env`.
 - `data/` is real data. Back it up before changing tables or deleting anything.
 - Do not approve, pause or reject handles unless I ask.
@@ -25,6 +25,7 @@ Specs are in `specs/` (start at `specs/README.md`).
   `streamlit` is not on PATH in every shell)
 - Tests: `python -m pytest -q`
 - What is stored: `python -m stocktracker.fetching.fetcher status`
+- Scheduled fetch (spends credits): `python -m stocktracker.scheduler status` or `run --dry-run` are free; never `run`. Tasks installed by `scripts\install_schedule.ps1`.
 - YouTube (free): `python -m stocktracker.youtube.fetch status`, or `fetch [--dry-run]`
 - Symbols, cap and industry: `python -m stocktracker.setup_symbols --classify`
 - If `git` is not found, it is `D:\Softwares\Git\cmd\git.exe`.
