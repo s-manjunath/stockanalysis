@@ -40,7 +40,7 @@ A run can report success with 0 items when the plan limit is hit. A status messa
 A status message saying the search queue is "at capacity" raises `BusyError`, a normal failed run (it also says "0 items billed" but is not a usage limit).
 
 ## Daily fetch (`fetching/daily.py`)
-- Started by a button only; no timer yet.
+- Started by a button, or by the scheduler (below).
 - Takes approved handles not yet fetched today (IST) and fetches them one at a time, since the previous fetch, with a gap between handles. Each handle is saved and logged as its own run.
 - Busy queue: wait 5 minutes and retry the handle, twice. Usage limit: stop the whole run. Other errors: go on to the next handle.
 - Two fetches into the same tables never overlap (a lock in `run_fetch`).
@@ -57,3 +57,10 @@ Used by Data Procurement and `fetcher fetch`. Replaces the window and backfill r
 - A run cut short is followed by another for the older part, until a returned tweet is at or before the previous fetch time. At most 10 runs per handle per click.
 - The previous-fetch mark moves only when that gap is closed; otherwise tweets are kept and the next fetch covers the gap again.
 - A never-fetched handle gets the last N days.
+
+## Scheduled fetch (`stocktracker/scheduler.py`)
+- `python -m stocktracker.scheduler run [--slot morning|evening] [--dry-run]` and `status`.
+- Windows Task Scheduler runs it at 8:00 AM and 9:00 PM (computer time) from the **main** checkout, installed by `scripts/install_schedule.ps1` (`-Remove` deletes the tasks). A missed run starts when the PC is next on.
+- Tweets: every approved handle (not only those unfetched today) since its previous fetch, through `daily.run`. Then YouTube: every channel, through `youtube.fetch.run_fetch`. One part failing does not skip the other.
+- Spends Apify credits on every run. Exit code 0 ok, 1 a problem (limit, block, error), 2 skipped because another scheduled run holds `data/scheduler.lock` (stale after 6 hours). The lock does not see a fetch started from the app, which has its own lock.
+- Log: `data/logs/scheduler.log`.
