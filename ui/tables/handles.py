@@ -1,4 +1,4 @@
-"""Tables > Handles (read-only)."""
+"""Tables > X Handles (read-only)."""
 from __future__ import annotations
 
 import pandas as pd
@@ -11,7 +11,7 @@ from ui import common
 
 source, store = common.page_context()
 sync_handles(store, source.handles_path)
-common.header("Handles", f"Mirrors {source.handles_path.name}. A removed handle becomes inactive and "
+common.header("X Handles", f"Mirrors {source.handles_path.name}. A removed handle becomes inactive and "
                          "keeps its id, tweets and decision.")
 analysis = {h["id"]: h for h in store.backtest().list_handles()}
 st.dataframe(pd.DataFrame([{

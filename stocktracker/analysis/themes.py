@@ -39,5 +39,8 @@ THEME_PATTERNS: dict[str, str] = {
 THEMES: dict[str, re.Pattern] = {label: re.compile(p, re.I) for label, p in THEME_PATTERNS.items()}
 
 
-def find_themes(text: str) -> list[str]:
-    return [label for label, pattern in THEMES.items() if pattern.search(text)]
+def find_themes(text: str, min_hits: int = 1) -> list[str]:
+    """Themes whose keywords appear at least `min_hits` times (a long text needs more than one)."""
+    if min_hits <= 1:
+        return [label for label, pattern in THEMES.items() if pattern.search(text)]
+    return [label for label, pattern in THEMES.items() if len(pattern.findall(text)) >= min_hits]
