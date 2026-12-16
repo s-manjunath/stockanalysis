@@ -48,6 +48,7 @@ Flow: Apify -> `fetching` -> `storage` -> `analysis` / `market` -> UI. Viewing c
 | `bt_tweets`, `bt_comment_ids`, `bt_coverage`, `bt_fetch_runs` | Backtest scope |
 | `prices`, `price_fetches` | Cached daily closes and fetched ranges |
 | `board_stocks` | Each board stock's first-mention and when-added date and price |
+| `master_stocks` | Each Master Board stock once: the day it became common (later of its first X mention and first video), entry price, when recorded, handles / channels / rank then. Returns are not stored: read from `prices` |
 | `stock_analysis` | Saved analyses: figures sent, answer, model, tokens, cost |
 | `meta` | Data version and timestamps |
 | `yt_*` | YouTube channels, videos, captions, analyses ([08](08-youtube.md)) |

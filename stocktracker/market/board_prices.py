@@ -39,8 +39,13 @@ def last_close_day(now: datetime | None = None) -> date:
 def first_mentions(store, handles: list[str], symbols: dict, now: datetime) -> dict[str, str]:
     """symbol -> time of the earliest stored post by these handles that names it."""
     board = leaderboard.aggregate(store.load_tweets()["posts"], symbols, handles, days=ALL_DAYS, now=now)
+    return earliest(board["leaderboard"])
+
+
+def earliest(rows: list[dict]) -> dict[str, str]:
+    """symbol -> time of the earliest post (or thread part) naming it, from board rows."""
     out = {}
-    for row in board["leaderboard"]:
+    for row in rows:
         times = []
         for unit in row["posts"]:
             parts = [p["created_at"] for p in unit.get("thread_parts", []) if row["symbol"] in p["symbols"]]

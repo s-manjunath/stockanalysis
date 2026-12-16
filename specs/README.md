@@ -3,7 +3,7 @@
 These specs describe the app **as built** on 7 Dec 2026, derived from the code. If code and spec disagree, decide which is right and fix the other.
 
 ## Purpose
-Track which NSE stocks a set of X (FinTwit) handles mention, rank them by how many different handles mention them, and measure how each handle's mentions performed afterwards. Only handles approved on that record feed the board. YouTube channels have their own board, built from what their videos say.
+Track which NSE stocks a set of X (FinTwit) handles mention, rank them by how many different handles mention them, and measure how each handle's mentions performed afterwards. Only handles approved on that record feed the board. YouTube channels have their own board, built from what their videos say. The Master Board shows the stocks both boards share.
 
 ## Specs
 | File | Covers |

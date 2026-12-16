@@ -266,7 +266,8 @@ def test_sqlite_round_trip(tmp_path, sample_posts):
     assert {k: v for k, v in db.counts().items() if not k.startswith("yt_")} == {"handles": 1, "tweets": 1, "comment_ids": 0, "fetch_runs": 2,
                            "prices": 0,
                            "bt_tweets": 0, "bt_comment_ids": 0, "bt_fetch_runs": 0,
-                           "handle_decisions": 0, "board_stocks": 0, "stock_analysis": 0}
+                           "handle_decisions": 0, "board_stocks": 0, "master_stocks": 0,
+                           "stock_analysis": 0, "tweet_topics": 0}
 
 
 def test_handles_table_mirrors_handles_md(env, sample_posts):
@@ -797,3 +798,14 @@ def test_since_last_gives_a_new_handle_the_window(env):
     client = XSearch(every(12, 240))
     since_fetch(env, client, days=7)
     assert terms(client) == ["from:Abhi4Research since:2026-11-28 until:2026-12-06 -filter:retweets"]
+
+
+def test_list_analyses_is_newest_first_and_small(tmp_path):
+    from stocktracker import storage
+    store = storage.get_storage(tmp_path)
+    for i, symbol in enumerate(("AAA", "BBB")):
+        store.save_analysis({"symbol": symbol, "created_at": f"2026-12-0{i + 1}T00:00:00+00:00",
+                             "close_day": "2026-12-01", "price_date": None, "provider": "p",
+                             "model": "m", "rating": "buy", "result": {"x": 1}, "data": {"y": 2}})
+    rows = store.list_analyses()
+    assert [r["symbol"] for r in rows] == ["BBB", "AAA"] and "result" not in rows[0]

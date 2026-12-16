@@ -15,8 +15,21 @@ HANDLES_COLUMNS = """(
     source          TEXT NOT NULL DEFAULT 'x',
     status          TEXT NOT NULL DEFAULT 'pending',   -- pending / approved / paused / rejected
     status_changed_at TEXT,
+    creator_type    TEXT,              -- see analysis/creator_type.py; NULL until analysed
+    creator_confidence REAL,           -- 0..1
+    creator_scores  TEXT,              -- JSON: share of tweets per cue family
+    creator_analysed_at TEXT,
     UNIQUE (source, handle)
 )"""
+
+# Columns added to `handles` after the first release: (name, type).
+# BaseStore adds any that an older database lacks.
+HANDLES_ADDED_COLUMNS = (("creator_type", "TEXT"), ("creator_confidence", "REAL"),
+                         ("creator_scores", "TEXT"), ("creator_analysed_at", "TEXT"))
+# The same columns for `yt_channels`.
+CHANNELS_ADDED_COLUMNS = HANDLES_ADDED_COLUMNS
+# `bullish` on the two derived topic tables (rebuild them after adding it).
+TOPIC_ADDED_COLUMNS = (("bullish", "INTEGER NOT NULL DEFAULT 0"),)
 
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS handles {HANDLES_COLUMNS};
@@ -75,6 +88,18 @@ CREATE TABLE IF NOT EXISTS board_stocks (
     added_price        REAL,            -- latest close available then
     added_price_date   TEXT,
     PRIMARY KEY (source, symbol)
+);
+-- Master Board history: each stock the first time X and YouTube both named it.
+-- Performance is not stored; it is read from `prices` when viewed.
+CREATE TABLE IF NOT EXISTS master_stocks (
+    symbol            TEXT PRIMARY KEY,
+    became_common_at  TEXT NOT NULL,   -- the later of its first X mention and first video
+    entry_price       REAL,            -- close that day, or the next session
+    entry_price_date  TEXT,
+    recorded_at       TEXT NOT NULL,   -- when the app first noticed it
+    handles_then      INTEGER NOT NULL,  -- unique X handles that had named it by then
+    channels_then     INTEGER NOT NULL,  -- unique channels
+    rank_then         INTEGER            -- Master Board rank (30 days) when recorded
 );
 CREATE TABLE IF NOT EXISTS price_fetches (
     symbol      TEXT PRIMARY KEY,
@@ -135,6 +160,34 @@ CREATE TABLE IF NOT EXISTS bt_fetch_runs (
     error       TEXT,
     report      TEXT NOT NULL
 );
+-- Sectors, industries and themes found in tweets (board and analysis tweets, each id once).
+-- Derived: rebuilt in full by `python -m stocktracker.analysis.topics`.
+CREATE TABLE IF NOT EXISTS tweet_topics (
+    tweet_id   TEXT NOT NULL,
+    handle_id  INTEGER NOT NULL REFERENCES handles(id),
+    created_at TEXT NOT NULL,       -- the tweet's time (ISO, UTC)
+    kind       TEXT NOT NULL,       -- sector / industry / theme
+    label      TEXT NOT NULL,
+    via        TEXT NOT NULL,       -- symbol (from a named stock) / keyword
+    symbol     TEXT,                -- the stock, when via = symbol
+    bullish    INTEGER NOT NULL DEFAULT 0,   -- 1 when the tweet has a bullish or actionable word
+    PRIMARY KEY (tweet_id, kind, label)
+);
+CREATE INDEX IF NOT EXISTS tweet_topics_label ON tweet_topics(kind, label, created_at);
+-- Sectors, industries and themes found in videos (title, description, captions).
+-- Derived: rebuilt in full by `python -m stocktracker.analysis.topics`.
+CREATE TABLE IF NOT EXISTS yt_video_topics (
+    video_id     TEXT NOT NULL REFERENCES yt_videos(video_id),
+    channel_ref  INTEGER NOT NULL REFERENCES yt_channels(id),
+    published_at TEXT NOT NULL,     -- the video's time (ISO, UTC)
+    kind         TEXT NOT NULL,     -- sector / industry / theme
+    label        TEXT NOT NULL,
+    via          TEXT NOT NULL,     -- symbol (from a named stock) / keyword
+    symbol       TEXT,              -- the stock, when via = symbol
+    bullish      INTEGER NOT NULL DEFAULT 0,   -- 1 when the video's words are dense with bullish cues
+    PRIMARY KEY (video_id, kind, label)
+);
+CREATE INDEX IF NOT EXISTS yt_video_topics_label ON yt_video_topics(kind, label, published_at);
 -- YouTube: channels from youtube.md, their videos, captions and model analyses.
 CREATE TABLE IF NOT EXISTS yt_channels (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -145,7 +198,11 @@ CREATE TABLE IF NOT EXISTS yt_channels (
     active          INTEGER NOT NULL DEFAULT 1,           -- 0 once removed from youtube.md
     added_at        TEXT NOT NULL,
     removed_at      TEXT,
-    last_fetched_at TEXT
+    last_fetched_at TEXT,
+    creator_type    TEXT,              -- see analysis/creator_type.py; NULL until analysed
+    creator_confidence REAL,           -- 0..1
+    creator_scores  TEXT,              -- JSON: share of videos per cue family
+    creator_analysed_at TEXT
 );
 CREATE TABLE IF NOT EXISTS yt_videos (
     video_id          TEXT PRIMARY KEY,
@@ -228,8 +285,8 @@ POST_COLUMNS = ("id", "text", "created_at", "url", "source", "kind", "thread_id"
                 "in_reply_to_id", "parent_missing")
 
 TABLES = ("handles", "tweets", "comment_ids", "fetch_runs", "prices",
-          "bt_tweets", "bt_comment_ids", "bt_fetch_runs", "handle_decisions", "board_stocks",
-          "stock_analysis",
+          "bt_tweets", "bt_comment_ids", "bt_fetch_runs", "handle_decisions", "board_stocks", "master_stocks",
+          "stock_analysis", "tweet_topics", "yt_video_topics",
           "yt_channels", "yt_videos", "yt_transcripts", "yt_analyses", "yt_points",
           "yt_stock_calls", "yt_fetch_runs")
 
