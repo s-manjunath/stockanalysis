@@ -7,7 +7,9 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from stocktracker.storage.schema import DEFAULT_SOURCE, SCHEMA, SCOPES, TABLES
+from stocktracker.storage.schema import (CHANNELS_ADDED_COLUMNS, DEFAULT_SOURCE,
+                                         HANDLES_ADDED_COLUMNS, SCHEMA, SCOPES, TABLES,
+                                         TOPIC_ADDED_COLUMNS)
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -29,6 +31,15 @@ class BaseStore:
         with closing(sqlite3.connect(self.db_path)) as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
+            for table, added in (("handles", HANDLES_ADDED_COLUMNS),
+                                 ("yt_channels", CHANNELS_ADDED_COLUMNS),
+                                 ("tweet_topics", TOPIC_ADDED_COLUMNS),
+                                 ("yt_video_topics", TOPIC_ADDED_COLUMNS)):
+                have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+                for name, kind in added:
+                    if name not in have:
+                        conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+            conn.commit()
 
     def backtest(self):
         """The same database, using the Backtest & Track Record tweet tables."""

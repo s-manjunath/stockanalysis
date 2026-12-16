@@ -70,3 +70,9 @@ python -m stocktracker.youtube.fetch fetch --days 7
 - Videos in other languages are marked `unsupported_language`.
 
 Ideas set aside are in [09-later.md](09-later.md).
+
+## Channel type and topics (added on x-n-youtube-content-analysis)
+Free analyses over stored videos (title, description, captions; no model, no network):
+- **Creator type** per channel: `yt_channels.creator_type / creator_confidence / creator_scores / creator_analysed_at` (added to an older database on open). See `specs/03-mentions-dashboard.md`.
+- **Topics** per video: `yt_video_topics` (video, channel, published, kind sector / industry / theme, label, via symbol / keyword, stock), rebuilt in full by `python -m stocktracker.analysis.topics [--source x|youtube|all] [--dry-run]`. A stock adds its sector and industry only when the video names it in at least 2 places (the text is cut into 400-character pieces and the pieces naming it are counted), and only the 8 most named stocks are used. A theme needs at least 3 keyword hits. Videos without captions are read on title and description alone. English captions only.
+- **Bullish flag:** each topic row carries `bullish` (also on `tweet_topics`, added to an older database on open; rebuild topics after). A tweet is bullish when it has a word from the Stock Board's bullish list (`leaderboard.is_bullish`). A video is bullish when that list's words appear at least 5 times and at least 4 per 1000 words in its title, description and captions. Free; the model's buy calls are not used.

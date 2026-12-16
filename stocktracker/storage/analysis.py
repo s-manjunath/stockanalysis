@@ -23,3 +23,10 @@ class AnalysisStore:
         if not row:
             return None
         return {**dict(row), "result": json.loads(row["result"]), "data": json.loads(row["data"])}
+
+    def list_analyses(self) -> list[dict]:
+        """Every saved analysis, newest first, without the (large) answer and figures."""
+        sql = ("SELECT id, symbol, created_at, close_day, price_date, provider, model, rating, "
+               "input_tokens, output_tokens, cost_usd FROM stock_analysis ORDER BY id DESC")
+        with self._tx() as conn:
+            return [dict(r) for r in conn.execute(sql)]

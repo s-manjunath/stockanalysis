@@ -79,6 +79,17 @@ class YouTubeStore:
                          "WHERE id = ?", [*(values[k] for k in names), channel])
             self._yt_bump(conn)
 
+    def yt_set_creator_types(self, results: dict[int, dict]) -> None:
+        """Store creator-type results by channel id: {creator_type, confidence, scores}."""
+        now = _now_iso()
+        with self._tx() as conn:
+            for channel_id, r in results.items():
+                conn.execute(
+                    "UPDATE yt_channels SET creator_type = ?, creator_confidence = ?, "
+                    "creator_scores = ?, creator_analysed_at = ? WHERE id = ?",
+                    (r["creator_type"], r["confidence"], json.dumps(r["scores"]), now, channel_id))
+            self._yt_bump(conn)
+
     # --- videos and captions ----------------------------------------------------
     def yt_known_videos(self, channel: int) -> dict[str, dict]:
         with self._tx() as conn:
@@ -122,6 +133,23 @@ class YouTubeStore:
         for r in rows:
             r["channel"] = r["channel"] or r["handle"]
             r["categories"] = json.loads(r["categories"]) if r["categories"] else []
+        return rows
+
+    def yt_texts(self) -> list[dict]:
+        """Every video of an active channel with its words (title, description, captions),
+        newest first. For the free analyses; `text` is empty-captioned videos' title and
+        description only."""
+        sql = ("SELECT v.video_id, v.channel_ref, v.title, v.url, v.description, v.published_at, "
+               "c.handle, c.title AS channel, t.segments "
+               "FROM yt_videos v JOIN yt_channels c ON c.id = v.channel_ref "
+               "LEFT JOIN yt_transcripts t ON t.video_id = v.video_id "
+               "WHERE c.active = 1 ORDER BY v.published_at DESC, v.video_id")
+        with self._tx() as conn:
+            rows = [dict(r) for r in conn.execute(sql)]
+        for r in rows:
+            segments = json.loads(r.pop("segments")) if r["segments"] else []
+            r["captions"] = " ".join(seg[1] for seg in segments)
+            r["channel"] = r["channel"] or r["handle"]
         return rows
 
     def yt_transcript(self, video_id: str) -> dict | None:

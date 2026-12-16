@@ -1,4 +1,4 @@
-"""Tables > Fetch Runs (read-only)."""
+"""Tables > XFetch Runs (read-only)."""
 from __future__ import annotations
 
 import json
@@ -9,7 +9,7 @@ import streamlit as st
 from ui import common
 
 source, store = common.page_context()
-common.header("Fetch Runs", "Log of every Apify fetch.")
+common.header("XFetch Runs", "Log of every Apify fetch.")
 SETS = ["Stock Board tweets", "Analysis history"]
 if st.segmented_control("Data set", SETS, default=SETS[0], required=True) == SETS[1]:
     store = store.backtest()

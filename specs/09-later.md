@@ -20,3 +20,4 @@ Raise when: a fetch is blocked, captions are often missing or wrong, or charts m
 - Adding a single video link.
 - Shorts.
 - Back-testing channels like X handles (`action` and `horizon` are already stored).
+- Topics and creator type from Hindi-script captions: the cue words, themes and company names are English, so Hindi captions in Devanagari are barely read (Hinglish and English are). Raise when many tracked videos are in Hindi script.

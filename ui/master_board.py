@@ -17,7 +17,7 @@ from stocktracker.market.symbols import load_symbols
 from stocktracker.youtube import analyse, board
 from stocktracker.youtube.channels import sync_channels
 
-from ui import common, run_analysis
+from ui import common, run_analysis, topic_columns
 from ui.youtube_common import at, clock, label, md
 
 PAGE_SIZES = (10, 20, 50)
@@ -57,7 +57,8 @@ symbols = load_symbols()
 x_summary = leaderboard.build_summary(days=days, store=x_store, handles_path=source.handles_path,
                                       bullish_only=bullish_only)
 yt_summary = board.build(store, symbols, days, buy_only=buy_only)
-ranked = master.merge(x_summary["leaderboard"], yt_summary["leaderboard"])
+ranked = topic_columns.annotate(
+    master.merge(x_summary["leaderboard"], yt_summary["leaderboard"]), days, youtube=True)
 summary = {"lookback_days": days, "leaderboard": ranked}
 c_download.download_button(
     "Download JSON", icon=":material/download:", width="stretch", mime="application/json",
@@ -114,8 +115,9 @@ kinds = st.multiselect("Video category", [k for k in analyse.VIDEO_CATEGORIES
                                           if any(k in r["categories"] for r in ranked)],
                        format_func=label, placeholder="All", key="master_kinds",
                        help="Stocks that appeared in a video of this category.")
+topic_ok, topic_state = topic_columns.controls(ranked, "master")
 rows = [r for r in ranked
-        if r["unique_sources"] >= min_sources
+        if r["unique_sources"] >= min_sources and topic_ok(r)
         and (not kinds or set(kinds) & set(r["categories"]))
         and all(not values or (r[field] or UNKNOWN) in values for field, values in chosen.items())
         and (not query or query in r["symbol"].lower() or query in r["company"].lower()
@@ -132,7 +134,7 @@ if not rows:
 # --- Paging ---------------------------------------------------------------------
 size = st.session_state.get("master_page_size", 20)
 filters = (days, min_sources, query, bullish_only, buy_only, tuple(kinds),
-           *(tuple(v) for v in chosen.values()), size)
+           *(tuple(v) for v in chosen.values()), topic_state, size)
 pages = (len(rows) - 1) // size + 1
 if st.session_state.get("master_filters", filters) != filters:
     st.session_state["master_page"] = st.session_state["master_last_page"] = 1
@@ -175,6 +177,7 @@ table = pd.DataFrame([{
     "Symbol": board_prices.screener_url(r["symbol"], r["symbol"]),
     "Company": f":material/query_stats: {r['company']}",
     "Cap": r["cap"], "Industry": r["industry"], "Sector": r["sector"],
+    **topic_columns.cells(r),
     "Categories": ", ".join(label(k) for k in r["categories"]),
     **price_columns(r["symbol"]),
     "Bullish Mentions": r["bullish_mentions"],
@@ -207,6 +210,7 @@ event = st.dataframe(
            for name in ("First Mentioned", "Added On")},
         "Unique Sources": st.column_config.ProgressColumn(
             format="%d", min_value=0, max_value=len(approved) + len(channels)),
+        **topic_columns.CONFIG,
         "Latest": st.column_config.DatetimeColumn(format="DD MMM YYYY, HH:mm", help="IST"),
     },
 )

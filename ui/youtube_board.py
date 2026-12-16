@@ -14,7 +14,7 @@ from stocktracker.market.symbols import load_symbols
 from stocktracker.youtube import analyse, board
 from stocktracker.youtube.channels import sync_channels
 
-from ui import common, run_analysis
+from ui import common, run_analysis, topic_columns
 from ui.youtube_common import at, clock, label, md
 
 UNKNOWN = "Not classified"
@@ -56,7 +56,7 @@ if summary["awaiting_analysis"]:
               "not counted.", icon=":material/pending_actions:")
     link.page_link("ui/youtube_videos.py", label="Analyse videos", icon=":material/arrow_forward:")
 
-ranked = summary["leaderboard"]
+ranked = topic_columns.annotate(summary["leaderboard"], days, youtube=True, x=False)
 k1, k2, k3, k4 = st.columns(4)
 k1.metric(f"Unique Stocks ({days}d)", len(ranked))
 k2.metric("Top Stock", ranked[0]["symbol"] if ranked else "—",
@@ -92,8 +92,9 @@ kinds = st.multiselect("Video category", [k for k in analyse.VIDEO_CATEGORIES
                                           if any(k in r["categories"] for r in ranked)],
                        format_func=label, placeholder="All", key="yt_kinds",
                        help="Stocks that appeared in a video of this category.")
+topic_ok, _ = topic_columns.controls(ranked, "yt_board")
 rows = [r for r in ranked
-        if r["unique_channels"] >= min_channels
+        if r["unique_channels"] >= min_channels and topic_ok(r)
         and (not kinds or set(kinds) & set(r["categories"]))
         and all(not values or (r[field] or UNKNOWN) in values for field, values in chosen.items())
         and (not query or query in r["symbol"].lower() or query in r["company"].lower()
@@ -132,6 +133,7 @@ table = pd.DataFrame([{
     "Symbol": board_prices.screener_url(r["symbol"], r["symbol"]),
     "Company": f":material/query_stats: {r['company']}",
     "Cap": r["cap"], "Industry": r["industry"], "Sector": r["sector"],
+    **topic_columns.cells(r),
     "Categories": ", ".join(label(k) for k in r["categories"]),
     **price_columns(r["symbol"]),
     "Buy Videos": r["buy_videos"],
@@ -156,6 +158,7 @@ event = st.dataframe(
            for name in ("Since Mention %", "Since Added %")},
         **{name: st.column_config.DateColumn(format="DD MMM YYYY")
            for name in ("First Mentioned", "Added On")},
+        **topic_columns.CONFIG,
         "Unique Channels": st.column_config.ProgressColumn(
             format="%d", min_value=0, max_value=max(len(channels), 1)),
         "Latest Video": st.column_config.DatetimeColumn(format="DD MMM YYYY, HH:mm", help="IST"),

@@ -9,6 +9,7 @@
   prices           daily NSE closes, price_fetches: what was downloaded
   board_stocks     Stock Board stocks and the prices they started at
   master_stocks    Master Board history: when each stock became common, entry price
+  tweet_topics     sectors, industries and themes found in tweets (derived, rebuilt in full)
   stock_analysis   saved analyses: the figures sent, the answer, tokens and cost
   bt_tweets, bt_comment_ids, bt_coverage, bt_fetch_runs
                    analysis tweets, fetched separately (store.backtest())
@@ -28,6 +29,7 @@ from stocktracker.storage.handles import HandleStore
 from stocktracker.storage.prices import PriceStore
 from stocktracker.storage.raw import RawStore
 from stocktracker.storage.schema import DEFAULT_SOURCE, STATUSES
+from stocktracker.storage.topics import TopicStore
 from stocktracker.storage.tweets import TweetStore
 from stocktracker.storage.youtube import YouTubeStore
 
@@ -35,7 +37,7 @@ DB_FILE = "tracker.db"
 
 
 class SqliteStorage(HandleStore, TweetStore, PriceStore, AnalysisStore, YouTubeStore, RawStore,
-                    BaseStore):
+                    TopicStore, BaseStore):
     """`scope` picks which set of tweet tables the tweet / coverage / run-log methods
     use: "dashboard" (tweets, ...) or "backtest" (bt_tweets, ...). Handles and
     prices are shared. store.backtest() gives the backtest view.

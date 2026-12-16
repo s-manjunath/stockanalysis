@@ -12,7 +12,7 @@ from stocktracker.market import board_prices
 from stocktracker.market.symbols import load_symbols
 from stocktracker.youtube import board
 
-from ui import common
+from ui import common, topic_columns
 
 source, x_store = common.page_context()
 store = storage.get_storage()
@@ -26,18 +26,46 @@ if not recorded:
     st.stop()
 
 # Which recorded stocks are on the board now (30 days, no filters): stored data only.
-on_board = {r["symbol"] for r in master.merge(
+symbols = load_symbols()
+current = {r["symbol"]: r for r in master.merge(
     leaderboard.build_summary(days=master.WINDOW_DAYS, store=x_store,
                               handles_path=source.handles_path)["leaderboard"],
-    board.build(store, load_symbols(), master.WINDOW_DAYS)["leaderboard"])}
+    board.build(store, symbols, master.WINDOW_DAYS)["leaderboard"])}
+on_board = set(current)
 rows = master.performance(store, on_board)
+# Cap / sector / industry are the company's own; themes come from the posts naming the stock in
+# the last 30 days, so a stock that dropped off the board has none. Buzz needs only the sector.
+topical = {r["symbol"]: r for r in topic_columns.annotate(
+    [{"symbol": r["symbol"],
+      **{f: symbols.get(r["symbol"], {}).get(f) or None for f in ("cap", "sector", "industry")},
+      "posts": current.get(r["symbol"], {}).get("posts", []),
+      "videos": current.get(r["symbol"], {}).get("videos", [])} for r in rows],
+    master.WINDOW_DAYS, youtube=True)}
+rows = [{**r, **{k: v for k, v in topical[r["symbol"]].items() if k not in ("posts", "videos")}}
+        for r in rows]
 
-query = st.text_input("Search", placeholder="Symbol").strip().lower().lstrip("$#")
-state = st.segmented_control("Show", ["All", "On the board now", "Dropped off"],
-                          default="All", key="mh_state")
+UNKNOWN = "Not classified"
+f_search, f_state = st.columns([2, 3], vertical_alignment="bottom")
+query = f_search.text_input("Search", placeholder="Symbol").strip().lower().lstrip("$#")
+state = f_state.segmented_control("Show", ["All", "On the board now", "Dropped off"],
+                                  default="All", key="mh_state")
+
+
+def pick(column, title: str, field: str) -> list[str]:
+    """Multiselect of the values present; nothing picked means all."""
+    values = {r[field] or UNKNOWN for r in rows}
+    options = sorted(values - {UNKNOWN}) + ([UNKNOWN] if UNKNOWN in values else [])
+    return column.multiselect(title, options, key=f"mh_{field}", placeholder="All")
+
+
+chosen = {field: pick(column, title, field) for column, title, field in zip(
+    st.columns(3), ("Cap", "Sector", "Industry"), ("cap", "sector", "industry"))}
+topic_ok, _ = topic_columns.controls(rows, "mh")
 rows = [r for r in rows
         if (not query or query in r["symbol"].lower())
-        and (state in (None, "All") or (state == "On the board now") == r["on_board"])]
+        and (state in (None, "All") or (state == "On the board now") == r["on_board"])
+        and all(not values or (r[field] or UNKNOWN) in values for field, values in chosen.items())
+        and topic_ok(r)]
 
 done = [r["since_entry"] for r in rows if r["since_entry"] is not None]
 k1, k2, k3 = st.columns(3)
@@ -45,10 +73,11 @@ k1.metric("Stocks recorded", len(rows))
 k2.metric("Average since entry", f"{sum(done) / len(done):+.1f}%" if done else "—")
 k3.metric("Up since entry", f"{sum(x > 0 for x in done)} of {len(done)}" if done else "—")
 
-symbols = load_symbols()
 table = pd.DataFrame([{
     "Symbol": board_prices.screener_url(r["symbol"], r["symbol"]),
     "Company": symbols.get(r["symbol"], {}).get("name", r["symbol"]),
+    "Cap": r["cap"], "Industry": r["industry"], "Sector": r["sector"],
+    **topic_columns.cells(r),
     "Became Common": pd.Timestamp(r["became_common_at"]).tz_convert(common.IST).date(),
     "Entry Price": r["entry_price"],
     "Latest Close": r["latest"],
@@ -64,6 +93,7 @@ st.dataframe(
     column_config={
         "Symbol": st.column_config.LinkColumn(display_text=r"#(.*)$", help="Opens screener.in"),
         "Became Common": st.column_config.DateColumn(format="DD MMM YYYY"),
+        **topic_columns.CONFIG,
         **{n: st.column_config.NumberColumn(format="₹%.2f") for n in ("Entry Price", "Latest Close")},
         **{n: st.column_config.NumberColumn(format="%+.1f%%") for n in table.columns if n.endswith("%")},
     })
