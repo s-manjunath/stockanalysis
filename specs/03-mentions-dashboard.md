@@ -41,3 +41,9 @@ Window, freshness, handles without data, counts and `leaderboard[]` (`rank, symb
 - Hint, over completed calls at the evaluation horizon: Not enough data (fewer than the minimum calls), Meets bar (win rate at least the minimum and average return above the minimum), otherwise Below bar. It never changes a status.
 - Only approved handles are aggregated on the Stock Board and fetched by the recent-tweet fetch (UI and CLI). Other handles' tweets are kept.
 - Removing and re-adding a handle keeps its status.
+
+## Creator type (added on branch x-content-analysis)
+Each handle gets a creator type stored in `handles` (`creator_type`, `creator_confidence`, `creator_scores`, `creator_analysed_at`). It is worked out free, from every stored tweet (board and analysis tweets, each id once), by `stocktracker/analysis/creator_type.py`: each cue family (momentum/swing, intraday/options, long-term, educator, news/macro) scores the share of the handle's tweets that match it. The top family names the type; a close runner-up gives "Mixed", a weak top gives "Unclear", under 10 tweets gives "Too few tweets". Run `python -m stocktracker.analysis.creator_type [--dry-run]`. Shown in Tables > Handles. No model is called. `BaseStore` adds the columns to an older database on open.
+
+## Sectors, industries and themes (added on branch x-content-analysis)
+`stocktracker/analysis/topics.py` reads every stored tweet (board and analysis tweets, each id once) and writes `tweet_topics` (tweet, handle, time, kind sector / industry / theme, label, via symbol / keyword, stock). A named stock adds its sector and industry from `data/nse_symbols.json`; a tweet naming more than 8 stocks adds none (a list says nothing about one sector). Themes come from the keyword patterns in `stocktracker/analysis/themes.py`, which can be edited. The table is derived and rebuilt in full: `python -m stocktracker.analysis.topics [--dry-run]`. Free; no model, no network.

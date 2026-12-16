@@ -7,6 +7,7 @@ Menu:
            Master History     each Master Board stock since it became common, with returns
            Stock Board        stocks mentioned by approved handles (never fetches)
            YouTube Board      stocks looked at in the tracked channels' videos
+           Sector and Themes  sectors, industries and themes the X handles talk about
            Stock Analysis     one stock, opened from the board (not in the menu)
   Sources  XSource Analysis   onboard, review and approve handles; performance
            YouTube Videos     each video's summary, key points and stocks
@@ -41,6 +42,7 @@ st.navigation({
               page("ui/master_history.py", "Master History", "history_edu"),
               page("ui/stock_board.py", "Stock Board", "leaderboard"),
               page("ui/youtube_board.py", "YouTube Board", "smart_display"),
+              page("ui/sector_themes.py", "Sector and Themes", "category"),
               # Opened from a stock on the board, so it is not in the menu.
               page("ui/stock_analysis.py", "Stock Analysis", "analytics", visibility="hidden")],
     "Sources": [page("ui/source_analysis.py", "XSource Analysis", "person_search"),

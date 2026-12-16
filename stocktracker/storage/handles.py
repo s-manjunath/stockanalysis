@@ -40,7 +40,8 @@ class HandleStore:
             cov = "c.since AS coverage_since, c.fetched_at AS last_fetched_at"
             join = "LEFT JOIN bt_coverage c ON c.handle_id = h.id "
         sql = (f"SELECT h.id, h.handle, h.source, h.status, h.status_changed_at, h.active, "
-               f"h.added_at, h.removed_at, {cov}, "
+               f"h.added_at, h.removed_at, h.creator_type, h.creator_confidence, "
+               f"h.creator_scores, h.creator_analysed_at, {cov}, "
                f"(SELECT COUNT(*) FROM {self.t_tweets} t WHERE t.handle_id = h.id) AS tweets "
                f"FROM handles h {join}"
                + "WHERE h.source = ? " + ("" if include_inactive else "AND h.active = 1 ")
@@ -74,6 +75,24 @@ class HandleStore:
                          (row["id"], now, row["status"], status, hint,
                           json.dumps(metrics, default=str) if metrics else None, note.strip() or None))
             self._bump(conn)
+
+    def set_creator_types(self, results: dict[int, dict]) -> None:
+        """Store creator-type results by handle id: {creator_type, confidence, scores}."""
+        now = _now_iso()
+        with self._tx() as conn:
+            for handle_id, r in results.items():
+                conn.execute(
+                    "UPDATE handles SET creator_type = ?, creator_confidence = ?, "
+                    "creator_scores = ?, creator_analysed_at = ? WHERE id = ?",
+                    (r["creator_type"], r["confidence"], json.dumps(r["scores"]), now, handle_id))
+
+    def all_tweets(self) -> list[dict]:
+        """Board and analysis tweets together, each id once, newest first (with handle_id)."""
+        seen: dict[str, dict] = {}
+        for scope in (self.dashboard(), self.backtest()):
+            for t in scope.query_tweets():
+                seen.setdefault(t["id"], t)
+        return sorted(seen.values(), key=lambda t: t["created_at"], reverse=True)
 
     def list_decisions(self, handle: str | None = None) -> list[dict]:
         """Newest first."""

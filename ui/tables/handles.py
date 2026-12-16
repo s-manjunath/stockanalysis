@@ -4,7 +4,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-from stocktracker.analysis import evaluation
+from stocktracker.analysis import creator_type, evaluation
 from stocktracker.handles import sync_handles
 
 from ui import common
@@ -19,6 +19,8 @@ st.dataframe(pd.DataFrame([{
     "Handle": "@" + h["handle"],
     "Profile": source.url(h["handle"]),
     "Decision": evaluation.STATUS_LABELS[h["status"]],
+    "Creator type": creator_type.label(h["creator_type"]),
+    "Confidence": h["creator_confidence"],
     "Active": bool(h["active"]),
     "Board tweets": h["tweets"],
     "Analysis tweets": analysis[h["id"]]["tweets"],
@@ -27,4 +29,7 @@ st.dataframe(pd.DataFrame([{
     "Added (IST)": common.ist(h["added_at"]),
     "Removed (IST)": common.ist(h["removed_at"]),
 } for h in store.list_handles()]), hide_index=True, width="stretch",
-    column_config={"Profile": st.column_config.LinkColumn(display_text="open")})
+    column_config={"Profile": st.column_config.LinkColumn(display_text="open"),
+                   "Confidence": st.column_config.NumberColumn(format="%.2f")})
+st.caption("Creator type is worked out from stored tweets by cue words: "
+           "`python -m stocktracker.analysis.creator_type` (free).")

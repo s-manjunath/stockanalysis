@@ -267,7 +267,7 @@ def test_sqlite_round_trip(tmp_path, sample_posts):
                            "prices": 0,
                            "bt_tweets": 0, "bt_comment_ids": 0, "bt_fetch_runs": 0,
                            "handle_decisions": 0, "board_stocks": 0, "master_stocks": 0,
-                           "stock_analysis": 0}
+                           "stock_analysis": 0, "tweet_topics": 0}
 
 
 def test_handles_table_mirrors_handles_md(env, sample_posts):
