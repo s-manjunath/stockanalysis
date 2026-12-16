@@ -14,7 +14,7 @@ from stocktracker.handles import sync_handles
 from stocktracker.market import board_prices
 from stocktracker.market.symbols import load_symbols
 
-from ui import common, run_analysis
+from ui import common, run_analysis, topic_columns
 
 IST = "Asia/Kolkata"
 PAGE_SIZES = (10, 20, 50)
@@ -30,7 +30,7 @@ if not config.SYMBOLS_PATH.exists():
     st.stop()
 
 # --- Header & view controls -----------------------------------------------------
-common.header("Stock Board", "Stocks mentioned by approved handles, ranked by unique handles.")
+common.header("XStock Board", "Stocks mentioned by approved handles, ranked by unique handles.")
 file_handles = sync_handles(store, source.handles_path)
 approved = store.approved_handles(file_handles)
 pending = [r for r in store.list_handles(include_inactive=False) if r["status"] == "pending"]
@@ -92,7 +92,7 @@ if not has_fetched:
     st.info("Nothing fetched yet. Use **Data Procurement**.")
 
 # --- KPIs -----------------------------------------------------------------------
-board = summary["leaderboard"]
+board = topic_columns.annotate(summary["leaderboard"], days, youtube=False)
 top = board[0] if board else None
 k1, k2, k3, k4 = st.columns(4)
 k1.metric(f"Unique Stocks ({days}d)", summary["unique_stocks"])
@@ -145,12 +145,13 @@ industries = pick(f_industry, "Industry", "industry",
                   [r for r in board if matches(r, "sector", sectors)])
 if board and not any(r["cap"] or r["industry"] for r in board):
     st.caption("No cap or industry data yet: run `python -m stocktracker.setup_symbols --classify`.")
+topic_ok, topic_state = topic_columns.controls(board, "board")
 
 rows = [
     r for r in board
     if r["unique_handles"] >= min_handles
     and matches(r, "cap", caps) and matches(r, "sector", sectors)
-    and matches(r, "industry", industries)
+    and matches(r, "industry", industries) and topic_ok(r)
     and (not q or q in r["symbol"].lower() or q in r["company"].lower()
          or any(q in h.lower() for h in r["quoting_handles"]))
 ]
@@ -177,7 +178,7 @@ def price_columns(symbol: str) -> dict:
 
 # --- Paging ---------------------------------------------------------------------
 size = st.session_state.get("board_page_size", 20)
-filters = (days, min_handles, q, bullish_only, tuple(caps), tuple(sectors), tuple(industries), size)
+filters = (days, min_handles, q, bullish_only, tuple(caps), tuple(sectors), tuple(industries), topic_state, size)
 pages = (len(rows) - 1) // size + 1
 if st.session_state.get("board_filters", filters) != filters:
     st.session_state["board_page"] = st.session_state["board_last_page"] = 1
@@ -208,6 +209,7 @@ df = pd.DataFrame([{
     "Cap": r["cap"],
     "Industry": r["industry"],
     "Sector": r["sector"],
+    **topic_columns.cells(r),
     **price_columns(r["symbol"]),
     "Bullish Mentions": r["bullish_mentions"],
     "Unique Handles": r["unique_handles"],
@@ -234,6 +236,7 @@ event = st.dataframe(
            for name in ("First Mentioned", "Added On")},
         "Unique Handles": st.column_config.ProgressColumn(
             format="%d", min_value=0, max_value=max(summary["tracked_handles_count"], 1)),
+        **topic_columns.CONFIG,
         "Latest Post": st.column_config.DatetimeColumn(format="DD MMM YYYY, HH:mm", help="IST"),
     },
 )

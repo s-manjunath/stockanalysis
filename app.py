@@ -5,7 +5,7 @@ Run:  streamlit run app.py
 Menu:
   Ideas    Master Board       stocks both X handles and YouTube channels looked at
            Master History     each Master Board stock since it became common, with returns
-           Stock Board        stocks mentioned by approved handles (never fetches)
+           XStock Board       stocks mentioned by approved handles (never fetches)
            YouTube Board      stocks looked at in the tracked channels' videos
            Sector and Themes  sectors, industries and themes X and YouTube talk about (X / YouTube / Both)
            Stock Analysis     one stock, opened from the board (not in the menu)
@@ -41,7 +41,7 @@ def page(path: str, title: str, icon: str, **kw):
 st.navigation({
     "Ideas": [page("ui/master_board.py", "Master Board", "hub", default=True),
               page("ui/master_history.py", "Master History", "history_edu"),
-              page("ui/stock_board.py", "Stock Board", "leaderboard"),
+              page("ui/stock_board.py", "XStock Board", "leaderboard"),
               page("ui/youtube_board.py", "YouTube Board", "smart_display"),
               page("ui/sector_themes.py", "Sector and Themes", "category"),
               # Opened from a stock on the board, so it is not in the menu.
