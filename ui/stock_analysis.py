@@ -1,4 +1,4 @@
-"""Stock Analysis: one stock, opened from the Stock Board.
+"""Stock Analysis: one stock, opened from a board (XStock, YouTube or Master).
 
 Prices, averages and figures are free (Yahoo Finance). The model's verdict uses plan
 usage or credit, and is only made from the Run button."""
@@ -154,12 +154,10 @@ if not config.SYMBOLS_PATH.exists():
 
 symbols = load_symbols()
 symbol = st.query_params.get("symbol", "").strip().upper()
-BACK = {"youtube": ("ui/youtube_board.py", "Back to YouTube Board"),
-        "master": ("ui/master_board.py", "Back to Master Board")}
-back = BACK.get(st.query_params.get("from"), ("ui/stock_board.py", "Back to Stock Board"))
-st.page_link(back[0], label=back[1], icon=":material/arrow_back:")
+back_page, back_name = common.BOARD_PAGES.get(st.query_params.get("from"), common.BOARD_PAGES["x"])
+st.page_link(back_page, label=f"Back to {back_name}", icon=":material/arrow_back:")
 if symbol not in symbols:
-    common.header("Stock Analysis", "Open a stock from the Stock Board: click its company name.")
+    common.header("Stock Analysis", "Open a stock from a board: click its company name.")
     st.stop()
 
 company = symbols[symbol]
