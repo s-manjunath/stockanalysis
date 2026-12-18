@@ -70,11 +70,53 @@ def test_second_run_is_skipped_while_locked(fakes, tmp_path):
     assert not (tmp_path / "other.lock").exists()
 
 
-def test_old_lock_is_replaced(tmp_path):
+def _aged(path, pid, seconds):
+    path.write_text(str(pid))
+    old = time.time() - seconds
+    os.utime(path, (old, old))
+
+
+def test_lock_of_dead_process_is_replaced(tmp_path):
     path = tmp_path / "x.lock"
-    path.write_text("1")
+    _aged(path, 99999999, 60)
+    with scheduler.lock(path, alive=lambda pid: False):
+        assert path.read_text() == str(os.getpid())
+    assert not path.exists()
+
+
+def test_old_lock_of_live_process_is_kept(tmp_path):
+    """A run asleep in a wait for hours still owns its lock."""
+    path = tmp_path / "x.lock"
+    _aged(path, 4242, scheduler.STALE_LOCK_SECONDS + 3600)
+    with pytest.raises(scheduler.AlreadyRunning):
+        with scheduler.lock(path, alive=lambda pid: True):
+            pass
+    assert path.read_text() == "4242"
+
+
+def test_live_pid_on_a_day_old_lock_is_a_reused_id(tmp_path):
+    path = tmp_path / "x.lock"
+    _aged(path, 4242, scheduler.REUSED_PID_SECONDS + 10)
+    with scheduler.lock(path, alive=lambda pid: True):
+        pass
+
+
+def test_unreadable_old_lock_is_replaced(tmp_path):
+    path = tmp_path / "x.lock"
+    path.write_text("")
     old = time.time() - scheduler.STALE_LOCK_SECONDS - 10
     os.utime(path, (old, old))
     with scheduler.lock(path):
-        assert path.exists()
-    assert not path.exists()
+        pass
+
+
+def test_lock_taken_over_is_not_deleted_by_the_old_owner(tmp_path):
+    path = tmp_path / "x.lock"
+    with scheduler.lock(path):
+        path.write_text("4242")  # someone else took it over
+    assert path.read_text() == "4242"
+
+
+def test_pid_alive():
+    assert scheduler.pid_alive(os.getpid())
+    assert not scheduler.pid_alive(0)

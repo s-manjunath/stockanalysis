@@ -1,6 +1,6 @@
 """Scheduled fetch: X tweets for every approved handle, then YouTube videos.
 
-Run by Windows Task Scheduler twice a day (see scripts/install_schedule.ps1):
+Run by Windows Task Scheduler once a day, in the morning (see scripts/install_schedule.ps1):
     python -m stocktracker.scheduler run [--slot morning|evening] [--dry-run]
     python -m stocktracker.scheduler status
 
@@ -23,7 +23,8 @@ from stocktracker.youtube import fetch as yt_fetch
 
 LOG_PATH = config.DATA_DIR / "logs" / "scheduler.log"
 LOCK_PATH = config.DATA_DIR / "scheduler.lock"
-STALE_LOCK_SECONDS = 6 * 3600
+STALE_LOCK_SECONDS = 6 * 3600       # unreadable lock file
+REUSED_PID_SECONDS = 24 * 3600      # a live id on a lock this old is a reused id
 
 log = logging.getLogger("scheduler")
 
@@ -32,23 +33,68 @@ class AlreadyRunning(Exception):
     pass
 
 
+def pid_alive(pid: int) -> bool:
+    """Is a process with this id running? (os.kill(pid, 0) would kill it on Windows.)"""
+    if pid <= 0:
+        return False
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            return True
+        return True
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    handle = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return k32.GetLastError() == 5  # access denied: it exists
+    try:
+        code = ctypes.c_ulong()
+        return bool(k32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+    finally:
+        k32.CloseHandle(handle)
+
+
+def _is_stale(path: Path, now, alive=pid_alive) -> bool:
+    """A lock is a crashed run's when its process is gone. A run that is merely stuck
+    (the PC slept in a wait) keeps its lock however old it is; only a lock older than
+    STALE_LOCK_SECONDS whose id cannot be read, or an id reused after days, is dropped."""
+    try:
+        age = now() - path.stat().st_mtime
+        pid = int(path.read_text().strip())
+    except FileNotFoundError:
+        return False
+    except ValueError:
+        return age > STALE_LOCK_SECONDS
+    if not alive(pid):
+        return True
+    return age > REUSED_PID_SECONDS
+
+
 @contextmanager
-def lock(path: Path | None = None, now=time.time):
-    """One scheduled run at a time. A lock older than 6 hours is a crashed run's."""
+def lock(path: Path | None = None, now=time.time, alive=pid_alive):
+    """One scheduled run at a time, held by this process while it lives."""
     path = path or LOCK_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists() and now() - path.stat().st_mtime > STALE_LOCK_SECONDS:
+    if path.exists() and _is_stale(path, now, alive):
         path.unlink(missing_ok=True)
     try:
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
         raise AlreadyRunning(f"another scheduled run holds {path.name}") from None
+    mine = str(os.getpid())
     try:
-        os.write(fd, str(os.getpid()).encode())
+        os.write(fd, mine.encode())
         os.close(fd)
         yield
-    finally:
-        path.unlink(missing_ok=True)
+    finally:  # never remove a lock another run has since taken over
+        try:
+            if path.read_text().strip() == mine:
+                path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def setup_logging(path: Path = LOG_PATH) -> None:

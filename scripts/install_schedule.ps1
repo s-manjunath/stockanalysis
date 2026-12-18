@@ -1,19 +1,21 @@
-<# Registers (or removes) the two Windows scheduled tasks that fetch tweets and
-   YouTube videos: 8:00 AM and 9:00 PM, computer time (set it to India time).
+<# Registers (or removes) the Windows scheduled task that fetches tweets and
+   YouTube videos once a day at 8:00 AM, computer time (set it to India time).
    A run missed because the PC was off starts as soon as the PC is on again.
    Run from the project's MAIN checkout, because data/ and .env live there.
      powershell -File scripts\install_schedule.ps1            # install or update
-     powershell -File scripts\install_schedule.ps1 -Remove    # delete both tasks
+     powershell -File scripts\install_schedule.ps1 -Remove    # delete the task
    Installing spends nothing; each scheduled run spends Apify credits. #>
-param([switch]$Remove, [string]$Morning = "08:00", [string]$Evening = "21:00")
+param([switch]$Remove, [string]$Morning = "08:00")
 
-$tasks = @{ "StockTracker Morning" = @($Morning, "morning"); "StockTracker Evening" = @($Evening, "evening") }
+$tasks = @{ "StockTracker Morning" = @($Morning, "morning") }
+$retired = "StockTracker Evening"   # the old 9:00 PM task: removed on install and on -Remove
 
 if ($Remove) {
-    foreach ($name in $tasks.Keys) { Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue }
+    foreach ($name in @($tasks.Keys) + $retired) { Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue }
     Write-Host "Removed the StockTracker tasks."
     return
 }
+Unregister-ScheduledTask -TaskName $retired -Confirm:$false -ErrorAction SilentlyContinue
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 if ($root -match "\\\.claude\\worktrees\\") { throw "Run this from the main checkout, not a worktree: $root" }

@@ -60,7 +60,7 @@ Used by Data Procurement and `fetcher fetch`. Replaces the window and backfill r
 
 ## Scheduled fetch (`stocktracker/scheduler.py`)
 - `python -m stocktracker.scheduler run [--slot morning|evening] [--dry-run]` and `status`.
-- Windows Task Scheduler runs it at 8:00 AM and 9:00 PM (computer time) from the **main** checkout, installed by `scripts/install_schedule.ps1` (`-Remove` deletes the tasks). A missed run starts when the PC is next on.
+- Windows Task Scheduler runs it once a day, at 8:00 AM (computer time) from the **main** checkout, installed by `scripts/install_schedule.ps1` (`-Remove` deletes the task; installing also deletes the old 9:00 PM "StockTracker Evening" task). A missed run starts when the PC is next on.
 - Tweets: every approved handle (not only those unfetched today) since its previous fetch, through `daily.run`. Then YouTube: every channel, through `youtube.fetch.run_fetch`. One part failing does not skip the other.
-- Spends Apify credits on every run. Exit code 0 ok, 1 a problem (limit, block, error), 2 skipped because another scheduled run holds `data/scheduler.lock` (stale after 6 hours). The lock does not see a fetch started from the app, which has its own lock.
+- Spends Apify credits on every run. Exit code 0 ok, 1 a problem (limit, block, error), 2 skipped because another scheduled run holds `data/scheduler.lock`. The lock holds the run's process id and stays valid while that process lives, even if the PC slept and the run sat in a wait for hours; it is dropped only when the process is gone (or the id is on a lock over 24 hours old, a reused id, or the file is unreadable and over 6 hours old). A run removes the lock on exit only if it is still its own. The lock does not see a fetch started from the app, which has its own lock.
 - Log: `data/logs/scheduler.log`.
