@@ -16,7 +16,7 @@ from typing import Callable
 import pandas as pd
 import streamlit as st
 
-from stocktracker import config
+from stocktracker import config, storage
 from stocktracker.market import board_prices
 from stocktracker.market.symbols import load_symbols
 
@@ -117,6 +117,13 @@ def awaiting_banner(count: int) -> None:
         link.page_link("ui/youtube_videos.py", label="Analyse videos", icon=":material/arrow_forward:")
 
 
+@st.cache_data(ttl=900, max_entries=32, show_spinner="Building the board...")
+def _summary(prefix: str, days: int, flags: tuple, data_key: tuple, db_path: str, _build) -> dict:
+    """The board's summary, shared by every browser session until the stored data, the
+    window or a toggle changes (or 15 minutes pass: the window moves with the clock)."""
+    return _build(days, dict(flags))
+
+
 def render(b: Board) -> None:
     p = b.prefix
     if not config.SYMBOLS_PATH.exists():
@@ -136,10 +143,15 @@ def render(b: Board) -> None:
 
     # --- The summary, rebuilt only when the data or the window changes ---------
     symbols = load_symbols()
-    view_key = (days, tuple(flags.values()), b.data_key(), config.SYMBOLS_PATH.stat().st_mtime_ns)
+    marks = storage.get_storage()
+    data_key = (*b.data_key(), config.SYMBOLS_PATH.stat().st_mtime_ns)
+    view_key = (days, tuple(flags.values()), data_key)
     if refresh or st.session_state.get(f"{p}_view_key") != view_key:
+        if refresh:
+            _summary.clear()
         try:
-            st.session_state[f"{p}_summary"] = b.build(days, flags)
+            st.session_state[f"{p}_summary"] = _summary(
+                p, days, tuple(flags.items()), data_key, str(marks.db_path), b.build)
             st.session_state[f"{p}_view_key"] = view_key
         except Exception as exc:
             st.error(f"Could not build the view: {exc}")
@@ -161,11 +173,17 @@ def render(b: Board) -> None:
     b.after_kpis(summary, days)
 
     # --- Prices -----------------------------------------------------------------
-    price_key = (board_prices.last_close_day(), *b.price_key())
-    if refresh or st.session_state.get(f"{p}_price_key") != price_key:
-        with st.spinner("Saving closing prices from Yahoo Finance..."):
+    # The update re-reads every stored post, so it runs only when the stored data or the last
+    # close changed (the note is saved in the database, so a new browser session skips it) or
+    # on Refresh view. Closes are downloaded only for stocks not yet downloaded since the close.
+    price_key = json.dumps([board_prices.last_close_day(), *b.price_key()], default=str)
+    mark = f"prices_{p}"
+    if refresh or (marks.mark(mark) != price_key and st.session_state.get(f"{p}_price_key") != price_key):
+        with st.spinner("Updating first mentions and closing prices..."):
             st.session_state[f"{p}_price_error"] = b.update_prices(ranked)
-        st.session_state[f"{p}_price_key"] = price_key
+        if not st.session_state[f"{p}_price_error"]:
+            marks.set_mark(mark, price_key)
+    st.session_state[f"{p}_price_key"] = price_key
     if error := st.session_state.get(f"{p}_price_error"):
         st.warning(f"Could not download prices ({error}). Showing the saved ones; "
                    "Refresh view tries again.", icon=":material/cloud_off:")

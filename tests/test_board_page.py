@@ -43,3 +43,46 @@ def test_youtube_board_has_the_shared_controls(youtube_project):
     # A search with the X-style prefix still finds the symbol.
     at.text_input(key="yt_search").set_value("$bel").run()
     assert not at.exception and len(at.dataframe[0].value) == 1
+
+
+# --- the price update and summary are not repeated for nothing --------------------------
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from stocktracker.analysis import leaderboard  # noqa: E402
+from stocktracker.market import board_prices  # noqa: E402
+from tests.test_onboarding import env, pages  # noqa: E402,F401  (fixtures)
+
+
+def test_price_update_and_summary_are_reused_until_the_data_changes(pages, monkeypatch):  # noqa: F811
+    open_page, db = pages
+    updates, builds = [], []
+    real_build = leaderboard.build_summary
+    monkeypatch.setattr(board_prices, "update", lambda *a, **k: updates.append(1) or {"error": None})
+    monkeypatch.setattr(leaderboard, "build_summary",
+                        lambda **k: builds.append(1) or real_build(**k))
+
+    open_page("ui/stock_board.py")
+    assert (len(updates), len(builds)) == (1, 1)
+    open_page("ui/stock_board.py")  # a new browser session, same stored data
+    assert (len(updates), len(builds)) == (1, 1)
+
+    at = open_page("ui/stock_board.py")
+    next(b for b in at.button if b.label == "Refresh view").click().run()  # forces both again
+    assert (len(updates), len(builds)) == (2, 2)
+
+    recent = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    db.save_tweets([{"id": "9", "handle": "A", "text": "$RELIANCE buy", "source": "apify",
+                     "kind": "post", "thread_id": "9", "created_at": recent, "url": "u"}], [], {})
+    open_page("ui/stock_board.py")  # new tweets: both run again
+    assert (len(updates), len(builds)) == (3, 3)
+
+
+def test_a_failed_price_update_is_tried_again_in_a_new_session(pages, monkeypatch):  # noqa: F811
+    open_page, _ = pages
+    updates = []
+    monkeypatch.setattr(board_prices, "update",
+                        lambda *a, **k: updates.append(1) or {"error": "OSError: offline"})
+    at = open_page("ui/stock_board.py")
+    assert any("Could not download prices" in w.value for w in at.warning)
+    open_page("ui/stock_board.py")
+    assert len(updates) == 2  # nothing was marked as done
