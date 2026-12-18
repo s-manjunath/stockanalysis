@@ -449,3 +449,20 @@ def test_thread_posts_are_shown_as_plain_text(pages):  # noqa: F811
     at = open_page("ui/stock_board.py", board_ticked=["BEL"])
     assert hostile in [t.value for t in at.text]
     assert not any("example.invalid" in e.value for e in [*at.info, *at.markdown])
+
+
+@pytest.mark.parametrize("origin,page,name", [
+    (None, "ui/stock_board.py", "XStock Board"),
+    ("x", "ui/stock_board.py", "XStock Board"),
+    ("youtube", "ui/youtube_board.py", "YouTube Board"),
+    ("master", "ui/master_board.py", "Master Board"),
+    ("nonsense", "ui/stock_board.py", "XStock Board"),
+])
+def test_analysis_page_links_back_to_the_board_it_came_from(analysis_page, origin, page, name):
+    open_stock, _ = analysis_page
+    at = open_stock()
+    if origin:
+        at.query_params["from"] = origin
+        at.run()
+    assert not at.exception
+    assert [l.label for l in at.page_link][:1] == [f"Back to {name}"]

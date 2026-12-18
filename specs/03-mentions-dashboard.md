@@ -24,7 +24,7 @@ Trading jargon (IPO, RSI, NIFTY, BUY and similar) is excluded.
 Window, freshness, handles without data, counts and `leaderboard[]` (`rank, symbol, company, unique_handles, total_mentions, bullish_mentions, quoting_handles, latest_post_at, posts[]`). Downloadable as JSON; not saved.
 
 ## Prices (`market/board_prices.py`)
-- Updated when the Stock Board is opened, from Yahoo Finance (no Apify). A symbol is downloaded at most once after each close (4 PM IST on weekdays; holidays not known).
+- Updated when the Stock Board is opened, from Yahoo Finance (no Apify), but only when the stored data or the last close changed since the last update, or on Refresh view: the page saves a note (`meta` key `mark_prices_<board>`) of what the last successful update covered, so a new browser session skips it. A failed update saves no note and is tried again. A symbol is downloaded at most once after each close (4 PM IST on weekdays; holidays not known).
 - Every stock an approved handle has mentioned in stored Stock Board tweets is recorded in `board_stocks` and stays tracked after it leaves the board.
 - First-mention price: close on the IST day of the earliest post naming it, or the next session (same rule as the back test). It moves only if an earlier post is later fetched.
 - When-added price: latest close available when the stock was first recorded; filled later if the download failed then.

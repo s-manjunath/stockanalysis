@@ -95,7 +95,7 @@ def test_board_rows_and_filters(pages):  # noqa: F811
     config.SYMBOLS_PATH.write_text(json.dumps(data), encoding="utf-8")
 
     at = open_page("ui/stock_board.py")
-    [row] = at.session_state["summary"]["leaderboard"]
+    [row] = at.session_state["board_summary"]["leaderboard"]
     assert (row["cap"], row["sector"], row["industry"]) == ("Large Cap", "Energy", "Oil")
     assert list(at.dataframe[0].value.columns[3:6]) == ["Cap", "Industry", "Sector"]
     at.multiselect(key="board_cap").select("Large Cap").run()

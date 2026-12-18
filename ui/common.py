@@ -10,9 +10,19 @@ from stocktracker import storage
 
 IST = "Asia/Kolkata"
 
+# The boards a stock's analysis page can come from: `from=` value -> (page, name).
+# A missing or unknown value means the XStock Board, the original board.
+BOARD_PAGES = {"x": ("ui/stock_board.py", "XStock Board"),
+               "youtube": ("ui/youtube_board.py", "YouTube Board"),
+               "master": ("ui/master_board.py", "Master Board")}
+
 
 def ist(iso: str | None, fmt: str = "%d %b %Y %H:%M") -> str:
     return pd.Timestamp(iso).tz_convert(IST).strftime(fmt) if iso else "—"
+
+
+def to_ist(iso: str) -> pd.Timestamp:
+    return pd.Timestamp(iso).tz_convert(IST)
 
 
 def header(title: str, caption: str) -> None:

@@ -1,7 +1,7 @@
-"""Theme and buzz columns and filters shared by Stock Board, Master Board and Master History.
+"""Theme and buzz columns and filters shared by the board page (XStock, YouTube and Master boards) and Master History.
 
 Reads stored topic rows only (`python -m stocktracker.analysis.topics` builds them); never
-fetches anything. Stock Board uses X topics, YouTube Board YouTube topics, the other two use both."""
+fetches anything. XStock Board uses X topics, YouTube Board YouTube topics, the other two use both."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone

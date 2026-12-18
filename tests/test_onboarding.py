@@ -296,9 +296,9 @@ def test_bullish_mentions_and_bullish_only(env):
 def test_stock_board_bullish_switch(pages):
     run, _ = pages
     at = run("ui/stock_board.py")
-    assert at.session_state["summary"]["bullish_only"] is False
+    assert at.session_state["board_summary"]["bullish_only"] is False
     at.toggle(key="board_bullish").set_value(True).run()
-    assert not at.exception and at.session_state["summary"]["bullish_only"] is True
+    assert not at.exception and at.session_state["board_summary"]["bullish_only"] is True
 
 
 def test_selected_rows_follows_the_ticked_boxes():

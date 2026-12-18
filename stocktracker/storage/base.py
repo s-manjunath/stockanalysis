@@ -77,6 +77,15 @@ class BaseStore:
         row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         return json.loads(row[0]) if row else default
 
+    def mark(self, name: str):
+        """A small saved note for this source (e.g. what the last price update covered)."""
+        with self._tx() as conn:
+            return self._get_meta(conn, self._key("mark_" + name))
+
+    def set_mark(self, name: str, value) -> None:
+        with self._tx() as conn:
+            self._set_meta(conn, self._key("mark_" + name), value)
+
     def _bump(self, conn) -> None:
         key = self._key("data_version")
         self._set_meta(conn, key, self._get_meta(conn, key, 0) + 1)
