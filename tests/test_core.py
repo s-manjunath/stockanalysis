@@ -141,6 +141,24 @@ def test_trading_jargon_excluded(symbols):
     assert "BSE" in symbols and "BSE" not in m.extract("$BSE #BSE BSE")
 
 
+def test_extract_is_remembered_across_matchers(symbols, monkeypatch):
+    text = "Buy $INFY and Reliance Industries today"
+    first = SymbolMatcher(symbols).extract(text)
+    # A new matcher over equal data must not run the regexes again.
+    monkeypatch.setattr(SymbolMatcher, "_extract", lambda self, t: pytest.fail("matched again"))
+    second = SymbolMatcher(dict(symbols)).extract(text)
+    assert second == first and second is not first
+    second.add("X")  # a caller changing its copy must not change the next answer
+    assert SymbolMatcher(symbols).extract(text) == first
+
+
+def test_extract_cache_follows_the_symbol_list(symbols):
+    text = "$INFY and #TCS"
+    assert SymbolMatcher(symbols).extract(text) == {"INFY", "TCS"}
+    fewer = {k: v for k, v in symbols.items() if k != "TCS"}
+    assert SymbolMatcher(fewer).extract(text) == {"INFY"}
+
+
 def test_unknown_tickers_ignored(symbols):
     assert extract_symbols("$FOOBAR and XYZQ are not listed", symbols) == set()
 

@@ -1,6 +1,7 @@
 """Finds NSE symbols in tweet text (data/nse_symbols.json)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -30,6 +31,15 @@ def load_symbols(path: Path | str | None = None) -> dict[str, dict]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+# Matching one text runs a regex over thousands of aliases (about 3 ms), and the boards match
+# every stored post on each rebuild. A text always gives the same symbols for the same symbol
+# list, so results are kept for the life of the process, shared by every matcher built from
+# equal data. Long texts (video transcripts) are not kept.
+_CACHE: dict[tuple[str, str], frozenset[str]] = {}
+_CACHE_MAX_ENTRIES = 20000
+_CACHE_MAX_TEXT = 2000
+
+
 class SymbolMatcher:
     """Finds canonical NSE symbols in free text."""
 
@@ -53,6 +63,10 @@ class SymbolMatcher:
         self._multi, self._single = multi, single
         self._multi_re = self._alternation(multi, re.IGNORECASE)
         self._single_re = self._alternation(single, 0)
+        # Everything the result depends on besides the text.
+        self._signature = hashlib.sha1(repr((
+            sorted(multi.items()), sorted(single.items()), sorted(self.jargon), sorted(symbols),
+        )).encode("utf-8")).hexdigest()
 
     @staticmethod
     def _alternation(aliases: dict[str, str], flags: int):
@@ -68,6 +82,17 @@ class SymbolMatcher:
         return token
 
     def extract(self, text: str) -> set[str]:
+        """The symbols named in `text` (a new set each call)."""
+        if len(text) > _CACHE_MAX_TEXT:
+            return self._extract(text)
+        key = (self._signature, text)
+        if (hit := _CACHE.get(key)) is None:
+            if len(_CACHE) >= _CACHE_MAX_ENTRIES:
+                _CACHE.clear()
+            hit = _CACHE[key] = frozenset(self._extract(text))
+        return set(hit)
+
+    def _extract(self, text: str) -> set[str]:
         found: set[str] = set()
         for m in self._TAG_RE.finditer(text):           # $TICKER / #TICKER
             if sym := self._valid(m.group(1)):
