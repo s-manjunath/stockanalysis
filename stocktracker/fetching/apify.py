@@ -376,6 +376,17 @@ def _make_client(client):
 LIMIT_RE = re.compile(r"limit reached|fair[- ]use|usage limit|quota|0 items billed", re.IGNORECASE)
 
 
+class UnusableResultError(RuntimeError):
+    """The Actor returned tweets this app can't use; nothing may count as fetched."""
+
+
+def _looks_like_tweet(item) -> bool:
+    """A row carrying tweet text: not a retweet, not a "no results" placeholder."""
+    return (isinstance(item, dict) and bool(_first(item, "full_text", "fullText", "text"))
+            and "mock" not in str(item.get("type") or "").lower() and not item.get("isRetweet")
+            and not str(_first(item, "full_text", "fullText", "text")).startswith("RT @"))
+
+
 class PlanLimitError(RuntimeError):
     """The Apify plan refused the work (e.g. Free plan fair-use limit); retry later."""
 
@@ -494,6 +505,18 @@ def fetch_posts(query: dict, days: int, now: datetime | None = None,
     # Everything the search returned (comments included) counts for its coverage.
     hits = [p["created_at"] for p in in_search if query["since"] <= p["created_at"][:10] < query["until"]]
     oldest = min(hits, default=None)
+
+    # A changed or different Actor must not pass for a quiet period: an exception
+    # here leaves coverage alone, so the range is fetched again.
+    if any(map(_looks_like_tweet, items)):
+        if not any(map(normalize_item, items)):
+            raise UnusableResultError(
+                f"{raw} items returned but none could be read; {actor_id()} may use "
+                "different field names. Nothing was marked as fetched.")
+        if in_search and not hits:
+            raise UnusableResultError(
+                f"{actor_id()} returned only tweets outside {query['since']} → {query['until']}; "
+                "it may ignore since:/until:. Nothing was marked as fetched.")
 
     parent_sink: list = []
     kept, comments, parents = resolve_threads(items, [handle], known, client=client,

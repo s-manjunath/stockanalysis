@@ -827,3 +827,18 @@ def test_list_analyses_is_newest_first_and_small(tmp_path):
                              "model": "m", "rating": "buy", "result": {"x": 1}, "data": {"y": 2}})
     rows = store.list_analyses()
     assert [r["symbol"] for r in rows] == ["BBB", "AAA"] and "result" not in rows[0]
+
+
+@pytest.mark.parametrize("item", [
+    # field names the app doesn't know
+    {"id": "1", "text": "$TCS", "createdAt": "2026-12-04T01:00:00Z", "writer": "BaluGorade"},
+    # search dates ignored
+    {"id": "1", "text": "$TCS", "createdAt": "2026-01-01T01:00:00Z", "author": {"userName": "BaluGorade"}},
+])
+def test_unusable_actor_results_are_not_marked_fetched(item):
+    client = SimpleNamespace(
+        actor=lambda _: SimpleNamespace(call=lambda **kw: {"status": "SUCCEEDED", "defaultDatasetId": "d"}),
+        dataset=lambda _: SimpleNamespace(iterate_items=lambda: [item]))
+    query = apify._query("BaluGorade", "2026-11-28", "2026-12-06", "window")
+    with pytest.raises(apify.UnusableResultError):
+        apify.fetch_posts(query, 7, client=client)
