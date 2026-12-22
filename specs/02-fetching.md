@@ -16,6 +16,7 @@
 - Means every tweet from `since` up to `fetched_at` is stored, as one contiguous range.
 - `complete`: the whole queried range is counted.
 - `partial` (item cap hit, or range wider than 35 days): counted only from the oldest returned tweet.
+- A run whose tweets can't be read, or all fall outside the queried dates, fails and counts nothing (a changed Actor must not look like a quiet period).
 
 ## Posts, threads, comments
 - Original post: kept. Author replying to own post: kept as `thread_reply`.
