@@ -12,3 +12,14 @@ One handle per line. Supported formats: `https://x.com/<user>`, `https://twitter
 - https://x.com/ThetaVegaCap
 - https://x.com/StocksResearch
 - https://x.com/mystockedge
+- https://x.com/Investment2Su
+- https://x.com/raghavwadhwa
+- https://x.com/FinAspiration
+- https://x.com/SBTCINEMAS
+- https://x.com/FakeRainaNephew
+- https://x.com/me__kaushik
+- https://x.com/Ridhimastocks
+- https://x.com/MrinaliniJoshi_
+- https://x.com/nocturnalacy
+- https://x.com/stocksbyrishabh
+- https://x.com/NiftyBhaskar

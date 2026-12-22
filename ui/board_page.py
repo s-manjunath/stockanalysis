@@ -126,6 +126,11 @@ def _summary(prefix: str, days: int, flags: tuple, data_key: tuple, db_path: str
 
 def render(b: Board) -> None:
     p = b.prefix
+    # A click on a company name opens that stock's analysis page at once, before the board is
+    # rebuilt: the symbols of the rows last shown were kept for this.
+    shown = st.session_state.get(f"{p}_page_symbols", [])
+    if (click := st.session_state.get(f"{p}_company_click")) and click["row"] < len(shown):
+        st.switch_page("ui/stock_analysis.py", query_params={"symbol": shown[click["row"]], "from": b.back})
     if not config.SYMBOLS_PATH.exists():
         st.error("`nse_symbols.json` is missing. Run `python -m stocktracker.setup_symbols` once, then reload.")
         st.stop()
@@ -240,6 +245,7 @@ def render(b: Board) -> None:
     page = min(st.session_state[f"{p}_page"], pages)
     page_rows = rows[(page - 1) * size:page * size]
     page_symbols = [r["symbol"] for r in page_rows]
+    st.session_state[f"{p}_page_symbols"] = page_symbols
 
     # Ticks are kept by symbol, so they survive a change of page.
     on_board = {r["symbol"] for r in ranked}
@@ -294,11 +300,6 @@ def render(b: Board) -> None:
     st.caption(f"Closes up to {board_prices.last_close_day():%d %b %Y} from Yahoo Finance, adjusted "
                f"for splits and dividends. {b.price_help}")
     b.footer(summary)
-
-    # --- Company click: that stock's analysis page --------------------------------
-    if click := st.session_state.get(f"{p}_company_click"):
-        st.switch_page("ui/stock_analysis.py", query_params={
-            "symbol": page_symbols[click["row"]], "from": b.back})
 
     # --- Ticked rows: analysis, and one stock's detail ------------------------------
     selected = sorted(event.selection.rows) if event and event.selection else []
